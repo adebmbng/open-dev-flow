@@ -9,6 +9,7 @@ const bin=path.join(tmp,'bin');fs.mkdirSync(bin);
 const promptPath=path.join(tmp,'prompt.txt');process.env.OPEN_DEV_FLOW_TEST_PROMPT_PATH=promptPath;
 // The fixture agent first writes an invalid draft, waits for the workspace rejection, then writes a valid definition.
 fs.writeFileSync(path.join(bin,'codex'),`#!/bin/sh
+stty -icanon 2>/dev/null
 printf '%s' "$1" > "$OPEN_DEV_FLOW_TEST_PROMPT_PATH"
 out=$(printf '%s\\n' "$1" | awk 'f{print;exit} /to this exact path:/{f=1}')
 echo "What should the step produce?"
