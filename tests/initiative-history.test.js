@@ -64,6 +64,7 @@ test('switching initiatives keeps history scoped to the selected step and attach
   w.DOMPurify = { sanitize: x => x };
   w.marked = { parse: x => x };
   w.eval(fs.readFileSync(path.join(root, 'public/terminal-keys.js'), 'utf8'));
+  w.eval(fs.readFileSync(path.join(root, 'public/terminal-mobile.js'), 'utf8'));
   w.eval(fs.readFileSync(path.join(root, 'public/app.js'), 'utf8'));
   try {
     await eventually(() => w.document.querySelector('[data-change="A"]'));
