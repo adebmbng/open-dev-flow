@@ -20,3 +20,26 @@
 .active-sessions{margin-top:20px;padding:14px 16px;border:1px solid var(--line);border-radius:6px}.active-sessions-head,.active-session-row{display:flex;align-items:center;justify-content:space-between;gap:12px}.active-sessions-head button,.active-session-row button{font-size:12px;padding:6px 10px}.active-session-row{padding:10px 0;border-top:1px solid var(--line);margin-top:10px}.active-session-row span{display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere}.active-sessions .hint{margin-top:8px}
 
 #changes .initiative-activity{display:block;margin-top:3px;font-size:11px;font-weight:600;color:var(--muted)}#changes .initiative-activity.attention,#changes .activity-attention{color:#a5532c}#changes .initiative-activity.ready,#changes .activity-ready{color:var(--blue)}#changes .initiative-agents{padding:0 0 8px 14px;border-left:2px solid #c9dddd;margin-left:10px}#changes .initiative-agents button{font-size:12px;padding:5px 8px}#changes .initiative-agents small{display:block;color:var(--muted);font-size:11px}.initiative-list-item{min-width:0}@media(max-width:650px){#changes{gap:8px}.initiative-list-item{min-width:170px}}
+
+/* Keep initiative navigation and session controls usable on narrow screens. */
+@media(max-width:650px){
+ header{height:auto;min-height:68px;gap:12px;flex-wrap:wrap;padding:12px 15px}
+ #connection{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
+ #changes{align-items:stretch;padding-bottom:6px;scroll-snap-type:x proximity}
+ #changes .initiative-list-item{flex:0 0 min(78vw,260px);min-width:0;scroll-snap-align:start;border:1px solid #d2dfdf;border-radius:6px;background:#f4f8f8;overflow:hidden}
+ #changes .initiative-list-item>button{width:100%;white-space:normal;overflow-wrap:anywhere}
+ #changes .initiative-agents{margin:0 10px 8px;padding:0 0 0 8px}
+ #changes .initiative-agents button{width:100%;white-space:normal;overflow-wrap:anywhere}
+ .change-head>div,.stage-heading>div{min-width:0;max-width:100%;overflow-wrap:anywhere}
+ .change-head h1{font-size:26px;line-height:1.2}
+ .tabs{overflow-x:auto;overscroll-behavior-x:contain}
+ .tabs button{flex:0 0 auto;white-space:nowrap}
+ .active-sessions{padding:12px}
+ .active-session-row{align-items:flex-start;flex-direction:column;gap:8px}
+ .active-session-row>div{min-width:0;max-width:100%;overflow-wrap:anywhere}
+ .active-session-row button{align-self:flex-start;min-height:40px}
+ .active-sessions-head button{min-height:40px}
+ .terminal-head{gap:8px;min-width:0}
+ .terminal-controls{min-width:0}
+ #session-state,#shell-state{overflow-wrap:anywhere;min-width:0}
+}
