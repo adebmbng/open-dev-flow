@@ -79,3 +79,7 @@ The built-in stage definitions are in `server.js`, and their instructions are in
 ## Contributing and license
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development and pull request guidance and [SECURITY.md](SECURITY.md) for reporting vulnerabilities. This project is licensed under the [MIT License](LICENSE).
+
+### Pull request reviews
+
+Open **Pull requests** from the workspace to watch open bfi-finance PRs assigned to you, requesting your review, or previously reviewed by you. The list refreshes every minute while the page is visible and compares your latest submitted review commit with the current head. GitHub CLI must be authenticated. Select **Review** to start an interactive Claude Code session using the auto-review-pr skill; that skill can post comments and approvals. The page follows the skill’s organization and ignored-repository scope.
