@@ -13,7 +13,7 @@ const stages = [
   { id: 'new-automation', role: 'api', title: 'New automation', artifacts: ['plan', 'test-data'] },
 ];
 const sessions = {
-  A: [{ id: 'session-a', stage: 'discovery', provider: 'claude', status: 'running', created: '2026-01-01T00:00:00Z', native_id: 'native-a', cwd: '/a' }],
+  A: [{ id: 'session-a-older', stage: 'discovery', provider: 'codex', status: 'running', created: '2025-12-01T00:00:00Z', native_id: 'native-older', cwd: '/a' }, { id: 'session-a', stage: 'discovery', provider: 'claude', status: 'running', created: '2026-01-01T00:00:00Z', native_id: 'native-a', cwd: '/a' }, { id: 'session-a-finished', stage: 'discovery', provider: 'codex', status: 'exited', created: '2026-02-01T00:00:00Z', native_id: 'native-finished', cwd: '/a' }],
   B: [{ id: 'session-b', stage: 'discovery', provider: 'claude', status: 'running', created: '2026-01-02T00:00:00Z', native_id: 'native-b', cwd: '/b' }, { id: 'session-b-impl', stage: 'implementation', provider: 'claude', status: 'running', created: '2026-01-03T00:00:00Z', native_id: 'native-b-impl', cwd: '/b' }],
 };
 function response(value) { return { ok: true, status: 200, json: async () => value, text: async () => '' }; }
@@ -37,7 +37,8 @@ test('switching initiatives keeps history scoped to the selected step and attach
   const workflows = { A: stages.filter(s => s.id !== 'new-automation').map(s => s.id), B: stages.map(s => s.id) };
   w.fetch = async (url, options) => {
     if (url === '/api/bootstrap') return response(boot);
-    if (String(url).startsWith('/api/agent-events')) { eventRequests++; return response(eventRequests===1?{epoch:'test',cursor:0,events:[]}:{epoch:'test',cursor:1,events:[{sequence:1,sessionId:'done',stage:'discovery',title:'Other initiative',type:'session-exit',code:0}]}); }
+    if (url === '/api/agent-status') return response({sessions:Object.entries(sessions).flatMap(([changeId,items])=>items.filter(x=>x.status==='running').map(x=>({...x,change_id:changeId,activity:x.id==='session-b'?'attention':'working'})))});
+    if (String(url).startsWith('/api/agent-events')) { eventRequests++; return response(eventRequests===1?{epoch:'test',cursor:0,events:[]}:eventRequests===2?{epoch:'test',cursor:1,events:[{sequence:1,sessionId:'done',stage:'discovery',title:'Other initiative',type:'session-exit',code:0}]}:{epoch:'test',cursor:2,events:[{sequence:2,sessionId:'needs-input',stage:'discovery',title:'Other initiative',type:'agent-attention',code:null}]}); }
     if (url === '/api/changes') return response(changes);
     const match = String(url).match(/^\/api\/changes\/([AB])(?:\/(.*))?$/);
     if (match) {
@@ -68,17 +69,27 @@ test('switching initiatives keeps history scoped to the selected step and attach
   w.eval(fs.readFileSync(path.join(root, 'public/app.js'), 'utf8'));
   try {
     await eventually(() => w.document.querySelector('[data-change="A"]'));
+    await eventually(() => w.document.querySelector('[data-overview-session="session-b"]'));
+    assert.match(w.document.querySelector('[data-overview-session="session-b"]').textContent,/Needs attention/);
     w.document.querySelector('#notifications-toggle').click();
     await eventually(() => eventRequests === 1 && notificationPolls.length === 1);
     notificationPolls[0]();
     await eventually(() => notices.length === 1);
     assert.equal(notices[0].title, 'Other initiative');
     assert.match(notices[0].body, /agent session ended/);
+    notificationPolls[0]();
+    await eventually(() => notices.length === 2);
+    assert.match(notices[1].body, /may need your attention/);
     w.document.querySelector('#notifications-toggle').click();
     assert.equal(w.document.querySelector('#notifications-toggle').textContent, 'Enable notifications');
 
     w.document.querySelector('[data-change="A"]').click();
     await eventually(() => w.document.querySelector('#history-list').textContent.includes('native-a'));
+    const runningButtons = [...w.document.querySelectorAll('#active-session-list [data-session-attach]')];
+    assert.deepEqual(runningButtons.map(button=>button.dataset.sessionAttach), ['session-a','session-a-older']);
+    assert.match(w.document.querySelector('#active-session-list').textContent, /Latest/);
+    assert.equal(w.document.querySelector('#active-session-list').textContent.includes('native-finished'), false);
+
     w.document.querySelector('#repos-button').click();
     for (const role of ['api','ui']) assert.equal(w.document.querySelector(`#repo-form [name="${role}"]`).closest('label').hidden, true);
     for (const role of ['discovery','service']) assert.equal(w.document.querySelector(`#repo-form [name="${role}"]`).closest('label').hidden, false);
@@ -91,26 +102,34 @@ test('switching initiatives keeps history scoped to the selected step and attach
     w.document.querySelector('#add-step-form').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
     await eventually(() => w.document.querySelector('[data-stage="new-automation"]'));
     assert.equal(w.document.querySelector('#add-step-dialog').open, false);
-    w.document.querySelector('[data-tab="history"]').click();
-    w.document.querySelector('[data-attach="session-a"]').click();
+    w.document.querySelector('[data-session-attach="session-a"]').click();
     await eventually(() => sockets.length === 1 && sockets[0].readyState === 1);
+    assert.match(sockets[0].url, /id=session-a/);
+    assert.equal(w.document.querySelector('[data-session-attach="session-a"]').disabled, true);
     w.document.querySelector('[data-tab="history"]').click();
-    w.document.querySelector('[data-change="B"]').click();
+    w.document.querySelector('[data-overview-session="session-b"]').click();
     await eventually(() => w.document.querySelector('#title').textContent === 'Initiative B' && w.document.querySelector('#history-list').textContent.includes('native-b'));
+    await eventually(() => sockets.length === 2 && sockets[1].readyState === 1);
+    assert.match(sockets[1].url,/id=session-b/);
     w.document.querySelector('#repos-button').click();
     for (const role of ['api','ui']) assert.equal(w.document.querySelector(`#repo-form [name="${role}"]`).closest('label').hidden, false);
     w.document.querySelector('#repo-dialog').open = false;
     assert.ok(w.document.querySelector('#selection input[value="new-automation"]'));
     assert.equal(sockets[0].readyState, 3, 'switching initiatives detaches A');
     assert.equal(w.document.querySelector('#history-list').textContent.includes('native-a'), false);
+    assert.equal(w.document.querySelector('[data-session-attach="session-a"]'), null);
+    assert.ok(w.document.querySelector('[data-session-attach="session-b"]'));
+    assert.equal(w.document.querySelector('[data-session-attach="session-b-impl"]'), null);
     assert.equal(w.document.querySelector('#history-list').textContent.includes('native-b-impl'), false, 'other steps are excluded');
-    assert.equal(w.document.querySelector('#history').hidden, false, 'History remains visible after switching');
+    assert.equal(w.document.querySelector('#handoff').hidden, false, 'Overview opens the session tab');
     w.document.querySelector('[data-stage="implementation"]').click();
     assert.equal(w.document.querySelector('#history-list').textContent.includes('native-b-impl'), true);
+    assert.ok(w.document.querySelector('[data-session-attach="session-b-impl"]'));
+    assert.equal(w.document.querySelector('[data-session-attach="session-b"]'), null);
     assert.equal(w.document.querySelector('[data-attach="session-b"]'), null);
     w.document.querySelector('[data-attach="session-b-impl"]').click();
-    await eventually(() => sockets.length === 2 && sockets[1].readyState === 1);
-    assert.match(sockets[1].url, /id=session-b-impl/);
+    await eventually(() => sockets.length === 3 && sockets[2].readyState === 1);
+    assert.match(sockets[2].url, /id=session-b-impl/);
     assert.equal(w.document.querySelector('#stage-title').textContent, 'Implementation PR');
     assert.equal(w.document.querySelector('#handoff').hidden, false);
   } finally { dom.window.close(); }
