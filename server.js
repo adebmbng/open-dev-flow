@@ -97,14 +97,14 @@ app.post('/api/prerequisites/setup/session',(req,res)=>{try{
 app.delete('/api/prerequisites/setup/session/:id',(req,res)=>{const entry=setupSessions.get(req.params.id);if(!entry)return res.status(404).json({error:'Setup session not found'});entry.proc.kill();res.json({ok:true});});
 const prReviewSessions=new Map();
 app.get('/api/pull-requests',async(req,res)=>{try{res.json(await pullRequests.list());}catch(e){res.status(502).json({error:e.message});}});
-app.get('/api/pull-requests/session',(req,res)=>{const entry=[...prReviewSessions.values()][0];res.json(entry?{id:entry.id,url:entry.url}:null);});
+app.get('/api/pull-requests/session',(req,res)=>res.json([...prReviewSessions.values()].map(({id,url})=>({id,url}))));
 app.post('/api/pull-requests/session',(req,res)=>{try{
  const url=req.body.url;if(typeof url!=='string'||!/^https:\/\/github\.com\/bfi-finance\/[A-Za-z0-9_.-]+\/pull\/[1-9][0-9]*\/?$/i.test(url))throw Error('Choose a valid bfi-finance pull request.');
- if(prReviewSessions.size)throw Error('A pull request review is already running.');
+ if([...prReviewSessions.values()].some(entry=>entry.url.replace(/\/$/,'').toLowerCase()===url.replace(/\/$/,'').toLowerCase()))throw Error('A review for this pull request is already running.');
  if(!providerAvailable('claude'))throw Error('Claude Code is unavailable. Install it and try again.');
- const guidance=reviewSkillGuidance('claude',root);const sid=id();
+ const cwd=validDir(process.env.OPEN_DEV_FLOW_REVIEW_WORKSPACE || path.join(os.homedir(),'go','src','github.com','bfi-finance'));const guidance=reviewSkillGuidance('claude',cwd);const sid=id();
  const prompt=`Review only ${url}. Invoke the /auto-review-pr skill and follow its instructions for this specific PR, including checking the latest review and current head before proceeding. The user requested this review; the skill may post reviews and comments. If the slash command is unavailable, follow the skill instructions below.\n\n${guidance.map(g=>`# ${g.name}\n${g.content}`).join('\n\n')}`;
- const proc=pty.spawn('claude',['--dangerously-skip-permissions',prompt],{name:'xterm-256color',cols:100,rows:30,cwd:root,env:process.env});
+ const proc=pty.spawn('claude',['--dangerously-skip-permissions',prompt],{name:'xterm-256color',cols:100,rows:30,cwd,env:process.env});
  const entry={id:sid,url,proc,clients:new Set(),buffer:''};prReviewSessions.set(sid,entry);
  proc.onData(d=>{entry.buffer=(entry.buffer+d).slice(-262144);for(const ws of entry.clients)if(ws.readyState===1)ws.send(JSON.stringify({type:'output',data:d}));});
  proc.onExit(({exitCode})=>{entry.proc=null;entry.exitCode=exitCode;for(const ws of entry.clients)if(ws.readyState===1)ws.send(JSON.stringify({type:'exit',code:exitCode}));prReviewSessions.delete(sid);});res.json({id:sid});
