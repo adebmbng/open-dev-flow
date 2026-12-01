@@ -112,3 +112,23 @@ test('filters review queues, search, and live session changes', async () => {
   await wait(()=>!w.document.querySelector('#refresh').disabled);
  } finally {dom.window.close();}
 });
+
+test('notifies once when a PR becomes ready and marks it in the list', async () => {
+ const root=path.join(__dirname,'..');
+ const dom=new JSDOM(fs.readFileSync(path.join(root,'public/pull-requests.html'),'utf8'),{url:'http://localhost/pull-requests.html',runScripts:'outside-only'});
+ const w=dom.window, notifications=[];
+ let draft=true, requests=0;
+ const pr=()=>({url:'https://github.com/bfi-finance/repo/pull/7',title:'New work',repository:'bfi-finance/repo',number:7,author:'alice',draft,review:null});
+ w.Notification=class {static permission='default';static async requestPermission(){this.permission='granted';return 'granted';}constructor(title,options){notifications.push({title,...options});}close(){}};
+ w.fetch=async url=>({ok:true,json:async()=>{if(url==='/api/bootstrap')return {token:'token',providers:{claude:true}};if(url==='/api/pull-requests/session')return [];requests++;return {login:'me',items:[pr()]};}});
+ w.eval(fs.readFileSync(path.join(root,'public/pull-requests.js'),'utf8'));
+ const wait=async predicate=>{for(let i=0;i<100;i++){if(predicate())return;await new Promise(r=>setTimeout(r,10));}throw Error('Timed out');};
+ try {
+  await wait(()=>requests===1&&!w.document.querySelector('#refresh').disabled);
+  assert.equal(notifications.length,0);assert.equal(w.document.querySelector('.ready-for-review'),null);
+  w.document.querySelector('#notification-toggle').click();await wait(()=>w.Notification.permission==='granted');
+  draft=false;w.document.querySelector('#refresh').click();await wait(()=>requests===2&&!w.document.querySelector('#refresh').disabled);
+  assert.equal(notifications.length,1);assert.match(notifications[0].body,/repo #7: New work/);assert.equal(w.document.querySelector('.ready-for-review').textContent,'Ready to review');
+  w.document.querySelector('#refresh').click();await wait(()=>requests===3&&!w.document.querySelector('#refresh').disabled);assert.equal(notifications.length,1);
+ } finally {dom.window.close();}
+});
