@@ -19,8 +19,8 @@ async function check(agent){
  }catch{}
  let codacy={status:'missing',detail:'Install the Codacy Cloud CLI and make codacy available on PATH for the Codacy workflow.'};
  try{await run('which',['codacy'],{timeout:3000});codacy={status:'unknown',detail:'A codacy command was found, but the Codacy Cloud CLI could not be verified.'};try{const {stdout}=await run('codacy',['--help'],{timeout:5000,maxBuffer:1024*1024});if(/codacy-cloud-cli/i.test(stdout)&&/\bissues\b/.test(stdout)&&/\bfindings\b/.test(stdout))codacy={status:'found',detail:'Codacy Cloud CLI is available. Authentication, repository access and analysis data were not checked.'};}catch{}}catch{}
- const dirs=agent==='codex'?[path.join(home,'.codex/skills'),path.join(home,'.agents/skills'),...cacheSkills(home,agent)]:agent==='claude'?[path.join(home,'.claude/skills'),...cacheSkills(home,agent)]:[path.join(home,'.config/opencode/skills'),path.join(home,'.agents/skills'),path.join(home,'.claude/skills')];
- const skills=names.map(name=>({name,found:dirs.some(dir=>exists(path.join(dir,name,'SKILL.md')))}));
+ const dirs=agent==='codex'?[path.join(home,'.codex/skills'),path.join(home,'.agents/skills'),...cacheSkills(home,agent)]:agent==='claude'?[path.join(home,'.claude/skills'),...cacheSkills(home,agent),...cacheSkills(home,'codex')]:[path.join(home,'.config/opencode/skills'),path.join(home,'.agents/skills'),path.join(home,'.claude/skills'),...cacheSkills(home,'codex')];
+ const skills=names.map(name=>{const override=name==='auto-review-pr'?process.env.OPEN_DEV_FLOW_AUTO_REVIEW_SKILL:name==='code-review'?process.env.OPEN_DEV_FLOW_CODE_REVIEW_SKILL:null;return {name,found:override?exists(override):dirs.some(dir=>exists(path.join(dir,name,'SKILL.md')))};});
  let gcloud=false;try{await run('which',['gcloud'],{timeout:3000});gcloud=true}catch{}
  return {agent,cli,mcp,skills,codacy,gcloud};
 }
