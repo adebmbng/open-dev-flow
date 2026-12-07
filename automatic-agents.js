@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const { BlockList } = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn, execFile } = require('node:child_process');
@@ -10,6 +11,9 @@ const execFileAsync = promisify(execFile);
 const providers = ['codex', 'claude', 'opencode'];
 const maxResult = 256_000;
 const maxTransport = 2_000_000;
+const loopback = new BlockList();
+loopback.addSubnet('127.0.0.0', 8);
+loopback.addAddress('::1', 'ipv6');
 
 function schemaFor(kinds) {
  return {
@@ -117,11 +121,21 @@ async function configuration(provider, cwd, schema, signal) {
   };
  }
  if (provider === 'claude') {
-  const local = process.env.OPEN_DEV_FLOW_CLAUDE_AUTH === 'local';
+  const auth = process.env.OPEN_DEV_FLOW_CLAUDE_AUTH;
+  if (auth !== undefined && auth !== 'local' && auth !== 'api-key') {
+   throw Error('Invalid OPEN_DEV_FLOW_CLAUDE_AUTH. Set it to local or api-key, or complete the stage manually.');
+  }
+  if (auth === undefined) {
+   const host = process.env.HOST || '127.0.0.1';
+   if (host.toLowerCase() !== 'localhost' && !loopback.check(host) && !loopback.check(host, 'ipv6')) {
+    throw Error('For a non-loopback HOST, explicitly set OPEN_DEV_FLOW_CLAUDE_AUTH=api-key or OPEN_DEV_FLOW_CLAUDE_AUTH=local (trusted single-user hosts only), or complete the stage manually.');
+   }
+  }
+  const local = auth !== 'api-key';
   const mode = local ? '--safe-mode' : '--bare';
   const localFlags = ['--settings', '--permission-prompts'];
   if (!local && !process.env.ANTHROPIC_API_KEY) {
-   throw Error('Set ANTHROPIC_API_KEY for Claude Code automation, opt in with OPEN_DEV_FLOW_CLAUDE_AUTH=local on a trusted single-user server, or complete the stage manually.');
+   throw Error('OPEN_DEV_FLOW_CLAUDE_AUTH=api-key requires ANTHROPIC_API_KEY. Set the key, explicitly choose OPEN_DEV_FLOW_CLAUDE_AUTH=local on a trusted single-user server, or complete the stage manually.');
   }
   await probe(['--help'], [mode, '--print', '--tools', '--disallowedTools', '--strict-mcp-config', '--mcp-config',
    '--permission-mode', '--json-schema', '--output-format', '--no-session-persistence', ...(local ? localFlags : [])],

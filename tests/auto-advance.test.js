@@ -29,6 +29,7 @@ const json = value => console.log(JSON.stringify(value));
 if (args.includes('--help')) {
  const missing = fs.existsSync(marker('missing-claude-flag')) ? fs.readFileSync(marker('missing-claude-flag'), 'utf8') : '';
  if (provider === 'claude') {
+  fs.appendFileSync(marker('claude-probes'), '.');
   assert.equal(fs.realpathSync(process.env.HOME), process.cwd());
   for (const key of ['ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN']) assert.equal(process.env[key], undefined);
  }
@@ -65,7 +66,8 @@ assert.equal(process.env.ANTHROPIC_API_KEY, provider === 'claude' && !local ? 's
 const prompt = fs.readFileSync(0, 'utf8');
 const context = JSON.parse(prompt.split('\\n').at(-1));
 assert.equal(context.checkout, undefined);
-fs.appendFileSync(marker('launches'), JSON.stringify({provider, stage: context.stage, title: context.title}) + '\\n');
+fs.appendFileSync(marker('launches'), JSON.stringify({provider, stage: context.stage, title: context.title,
+ ...(provider === 'claude' ? {auth: local ? 'local' : 'api-key'} : {})}) + '\\n');
 if (context.title === 'fixture-failed') process.exit(1);
 const kinds = context.stage === 'planning' ? ['plan','test-data'] : ['discovery'];
 const artifacts = Object.fromEntries(kinds.map(kind => [kind, kind === 'test-data'
@@ -147,7 +149,7 @@ const childScript=`
 let child, token;
 async function startServer(overrides={}){
  child=spawn(process.execPath,['-e',childScript],{cwd:root,env:{
-  PATH:bin, HOST:'127.0.0.1', HOME:path.join(dir,'account-home'),
+  PATH:bin, HOME:path.join(dir,'account-home'),
   WORKFLOW_DATA_DIR:dir, TMPDIR:dir, OPEN_DEV_FLOW_OPENCODE_MODEL:'openai/fixture-model',
   SYNTHETIC_UNRELATED_SECRET:'synthetic-subprocess-isolation-marker',
   OPENAI_API_KEY:'synthetic-openai-key', ANTHROPIC_API_KEY:'synthetic-anthropic-key',
@@ -358,22 +360,28 @@ test('pause cancels without storing output; restart retains the cursor and requi
  assert.deepEqual((await request(url)).artifacts.map(a=>a.version),[1,1,1]);
 });
 
-test('Claude local sign-in drafts both stages without an API key',async()=>{
+for (const [title, env, auth] of [
+ ['default-no-key', {ANTHROPIC_API_KEY:undefined}, 'local'],
+ ['default-with-key', {}, 'local'],
+ ['ipv6-loopback', {HOST:'::1'}, 'local'],
+ ['explicit-api-key', {OPEN_DEV_FLOW_CLAUDE_AUTH:'api-key', HOST:'0.0.0.0'}, 'api-key']
+]) test('Claude auth completes both stages for '+title,async()=>{
  await stopServer();
- await startServer({OPEN_DEV_FLOW_CLAUDE_AUTH:'local', ANTHROPIC_API_KEY:undefined});
- const url=await initiative({title:'fixture-local'});
+ await startServer(env);
+ const url=await initiative({title});
  await control(url,'start','claude');
  await waitFor(url,'completed');
  const record=await request(url);
  assert.deepEqual(record.stages.map(s=>s.status),['completed','completed']);
  assert.deepEqual(record.artifacts.map(a=>a.kind),['discovery','plan','test-data']);
+ assert.deepEqual(launches().filter(a=>a.title===title).map(a=>a.auth),[auth,auth]);
 });
 
 test('Claude local pauses without leaking CLI output or falling back to a configured API key',async()=>{
  await stopServer();
  const config=path.join(dir,'custom-config');
  fs.mkdirSync(config);
- await startServer({OPEN_DEV_FLOW_CLAUDE_AUTH:'local', CLAUDE_CONFIG_DIR:config});
+ await startServer({OPEN_DEV_FLOW_CLAUDE_AUTH:'local', HOST:'0.0.0.0', CLAUDE_CONFIG_DIR:config});
  for (const [name, reason] of [
   ['auth-exit',/Check the CLI setup and existing sign-in/],
   ['auth-result',/Check the CLI setup and existing sign-in/],
@@ -391,7 +399,7 @@ test('Claude local pauses without leaking CLI output or falling back to a config
   const record=await request(url);
   assert.deepEqual(record.artifacts,[]);
   assert.deepEqual(record.stages,[]);
-  assert.deepEqual(launches().slice(before),[{provider:'claude',stage:'discovery',title}]);
+  assert.deepEqual(launches().slice(before),[{provider:'claude',stage:'discovery',title,auth:'local'}]);
  }
  for (const flag of ['--safe-mode','--permission-prompts','--settings','--strict-mcp-config']){
   fs.writeFileSync(path.join(dir,'missing-claude-flag'),flag);
@@ -404,13 +412,20 @@ test('Claude local pauses without leaking CLI output or falling back to a config
  }
 });
 
-test('Claude defaults to the API key path and offers local opt-in or manual work when the key is missing',async()=>{
+for (const [title, env, reason] of [
+ ['missing-explicit-key', {OPEN_DEV_FLOW_CLAUDE_AUTH:'api-key', ANTHROPIC_API_KEY:undefined}, /OPEN_DEV_FLOW_CLAUDE_AUTH=api-key requires ANTHROPIC_API_KEY/],
+ ['invalid-mode', {OPEN_DEV_FLOW_CLAUDE_AUTH:'typo'}, /Invalid OPEN_DEV_FLOW_CLAUDE_AUTH.*local or api-key/],
+ ['empty-mode', {OPEN_DEV_FLOW_CLAUDE_AUTH:''}, /Invalid OPEN_DEV_FLOW_CLAUDE_AUTH/],
+ ['network-host', {HOST:'0.0.0.0'}, /non-loopback HOST.*explicitly set OPEN_DEV_FLOW_CLAUDE_AUTH=api-key or OPEN_DEV_FLOW_CLAUDE_AUTH=local/]
+]) test('Claude auth pauses before probing for '+title,async()=>{
  await stopServer();
- await startServer({ANTHROPIC_API_KEY:undefined});
- const title='fixture-no-key';
+ await startServer(env);
+ const probes=path.join(dir,'claude-probes');
+ const before=fs.statSync(probes,{throwIfNoEntry:false})?.size;
  const url=await initiative({title});
  await control(url,'start','claude');
- assert.match((await waitFor(url,'paused')).reason,/ANTHROPIC_API_KEY.*OPEN_DEV_FLOW_CLAUDE_AUTH=local.*manually/);
+ assert.match((await waitFor(url,'paused')).reason,reason);
+ assert.equal(fs.statSync(probes,{throwIfNoEntry:false})?.size,before);
  assert(!launches().some(a=>a.title===title));
  assert.deepEqual((await request(url)).artifacts,[]);
  assert(!fs.existsSync(path.join(dir,'fixture-errors')));
