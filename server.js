@@ -329,10 +329,16 @@ async function consultSessionEngineer(session,context,signal){
      const stat=fs.fstatSync(fd);
      if(!stat.isFile()||stat.size>16000)throw Error('Invalid engineer response file.');
      const response=JSON.parse(fs.readFileSync(fd,'utf8'));
-     if(!['message','capture','complete','pause'].includes(response?.action)||typeof response.message!=='string'||
-        response.message.length>4000||/[\x00-\x1f\x7f-\x9f]/.test(response.message)||Object.keys(response).length!==2)
-      throw Error('Invalid engineer decision.');
-     return response;
+     if(!response || typeof response!=='object' || Array.isArray(response) ||
+        Object.keys(response).length!==2 || typeof response.message!=='string')
+      throw Error('Engineer decision must contain an action and a text message.');
+     if(!['message','capture','complete','pause'].includes(response.action))
+      throw Error('Engineer decision action must be message, capture, complete, or pause.');
+     if(response.message.length>4000)throw Error('Engineer decision message exceeds 4,000 characters.');
+     const message=response.message.replace(/[\t\r\n]+/g,' ').trim();
+     if(/[\x00-\x1f\x7f-\x9f]/.test(message))
+      throw Error('Engineer decision message contains unsupported control characters.');
+     return {action:response.action,message};
     }finally{fs.closeSync(fd);}
    }
    await delay(400,undefined,{signal});
