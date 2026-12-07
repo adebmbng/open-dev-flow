@@ -12,3 +12,5 @@ Use any installed or supplied domain-specific investigation guidance when releva
 If gcloud is missing, authentication has expired, or access is denied, report the precise blocker and continue with other available evidence. For expired credentials, ask the engineer to run `gcloud auth login` in their own terminal, complete sign-in, then retry. Never initiate interactive authentication on their behalf, print tokens, request credentials, or treat authentication errors as proof of a service failure.
 
 Report the service returning the failure, the evidenced cause or clearly marked hypothesis, timestamp and correlation identifiers, decisive log and source references, remaining gaps and the next targeted check. Avoid unnecessary personal or secret data.
+
+At the start and completion of this debug step, follow the supplied debug bible instructions. The bible is a separate shared checkout; missing configuration must not prevent diagnosis.
