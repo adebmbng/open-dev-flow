@@ -309,7 +309,8 @@ const engineerPrompt = 'You are the initiative engineer. Guide each coding agent
 async function consultSessionEngineer(session,context,signal){
  const {setTimeout:delay}=require('node:timers/promises');
  const stem=path.resolve(dataDir,'engineer-'+id()), input=stem+'.request.json', output=stem+'.response.json';
- const deadline=Date.now()+600000;
+ const timeout=600000;
+ let deadline=Date.now()+timeout;
  let submitted=false;
  try{
   fs.writeFileSync(input,JSON.stringify(context),{mode:0o600,flag:'wx'});
@@ -322,6 +323,7 @@ async function consultSessionEngineer(session,context,signal){
     entry.monitor.input('\r');
     entry.pendingSubmit=submitToAgent(entry.proc,`Read ${JSON.stringify(input)} and atomically write the decision JSON to ${JSON.stringify(output)}.`);
     submitted=true;
+    deadline=Date.now()+timeout;
    }
    if(submitted&&fs.existsSync(output)){
     const fd=fs.openSync(output,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
@@ -343,7 +345,8 @@ async function consultSessionEngineer(session,context,signal){
    }
    await delay(400,undefined,{signal});
   }
-  throw Error('Timed out waiting for the engineer agent.');
+  if(!submitted)throw Error('The workspace could not detect a ready prompt in the engineer agent terminal. Open it to check the session, then resume.');
+  throw Error('The engineer agent did not write a decision after receiving the request. Open its terminal to see where it stopped.');
  }finally{
   fs.rmSync(input,{force:true});
   fs.rmSync(output,{force:true});
