@@ -87,19 +87,7 @@ Automation is off for new and existing initiatives by default. In an initiative,
 
 Automation opens a normal coding session for each unfinished selected step. The terminal follows the running session, and the automation panel shows what the engineer agent is doing. Select **Pause and take control** to type into the session. The engineer agent uses the session output to guide the coding agent, requests shared artifacts from that session, and reviews the saved versions before advancing. It records plan and test-data approval as **Engineer agent**. Repository configuration and the coding agent's native permissions still apply.
 
-The separate engineer agent receives initiative context, recent terminal output and captured artifacts through the selected provider. A blocker pauses the initiative with a reason. Resume continues from the first unfinished step and reuses its live automatic session when available.
-
-The CLI must be available to the workspace server. The engineer agent runs in a private scratch directory. Coding sessions run in the configured checkout. By default, they use separate CLI state and take API keys from the server environment.
-
-| Agent | Automatic mode |
-| --- | --- |
-| Codex | Requires the CLI's ephemeral, read-only exec mode with structured output and support for disabling its shell, plugins, and hooks. Set `CODEX_API_KEY` or `OPENAI_API_KEY`. |
-| Claude Code | Defaults to isolated `--bare` print mode with `ANTHROPIC_API_KEY`. A trusted single-user server can opt in to the existing local Claude Code sign-in. Both modes deny tools, require an empty MCP configuration and structured JSON output, and disable session persistence. |
-| OpenCode | The adapter targets CLI **1.3.10** on macOS and Linux with a non-root server and no managed OpenCode configuration. It checks the effective deny-all configuration before running. Set `OPEN_DEV_FLOW_OPENCODE_MODEL` to an explicit `openai/…`, `anthropic/…`, or `google/…` model and provide its corresponding `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GOOGLE_GENERATIVE_AI_API_KEY`. |
-
-To use your existing Claude Code sign-in, sign in yourself with the official Claude Code CLI and restart the server with `OPEN_DEV_FLOW_CLAUDE_AUTH=local` under the same OS account. If that login uses a custom `CLAUDE_CONFIG_DIR`, set the same absolute path in the server environment. Claude Code handles authentication with its own login state. Use this opt-in only on a trusted single-user server. Avoid shared servers and hosts subject to managed hooks or other managed customizations, which can still take effect in safe mode. [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference) · [Safe mode and managed configuration](https://code.claude.com/docs/en/debug-your-config)
-
-An incompatible CLI, failed run, missing checkout, or invalid result pauses the initiative and leaves existing artifacts intact. Local mode requires support for the safety flags and pauses on failure without trying the API key. Review the pause reason and resume or finish the step manually. The focused test command is `node --test tests/auto-advance.test.js`. It drives the app's HTTP routes in memory with a synthetic Codex executable and makes no model calls.
+The engineer runs as a separate, persistent coding-agent session using the selected provider. Use **Open engineer agent terminal** in the automation panel to watch it or see its output after the run. The workspace gives it initiative context, recent step terminal output, and captured artifacts. Both kinds of sessions require the selected CLI and its normal authentication. A blocker pauses the initiative with a reason. Resume reuses both live sessions when available.
 
 ## Delegate an initiative
 
