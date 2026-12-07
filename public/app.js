@@ -51,6 +51,11 @@ function renderAutomation(){
  const label={off:'Off',queued:'Queued',running:'Running',cancelling:'Stopping',paused:'Paused',approval:'Waiting for approval',completed:'Workflow complete'}[status];
  const title=boot.stages.find(s=>s.id===cursor)?.title||cursor;
  $('#automation-status').textContent=[label,automationProviders[provider],title,reason].filter(Boolean).join(' · ');
+ const engineerStatus=$('#engineer-agent-status');
+ if(engineerStatus){
+  engineerStatus.hidden=!busy;
+  engineerStatus.textContent='Engineer agent · '+(change.automation.engineerActivity||'Starting');
+ }
  $('#launch').disabled=busy;
  $('#status').disabled=busy;
 }

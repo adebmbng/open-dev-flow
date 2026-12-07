@@ -14,7 +14,7 @@ function createInitiativeAutomation({db,get,run,id,workflowFor,latest,captureKin
  function status(change) {
   const state = row(change);
   return {provider:state?.provider ?? null,status:state?.status ?? 'off',stage:state?.stage ?? null,
-   reason:state?.reason ?? '',sessionId:jobs.get(change)?.session ?? lastSessions.get(change) ?? null};
+   reason:state?.reason ?? '',engineerActivity:jobs.get(change)?.activity ?? null,sessionId:jobs.get(change)?.session ?? lastSessions.get(change) ?? null};
  }
  function assertIdle(change) {
   if (jobs.has(change)) throw Error('Pause automation before changing the workflow or starting another session.');
@@ -22,18 +22,15 @@ function createInitiativeAutomation({db,get,run,id,workflowFor,latest,captureKin
  function workflowChanged(change) {
   run("UPDATE initiative_automation SET status='paused' WHERE change_id=? AND status='completed'",change);
  }
- function takeover(change,session) {
-  const job = jobs.get(change);
-  if (job?.session === session) {
-   job.reason = 'Engineer took control. Resume when ready.';
-   job.controller.abort();
-  }
+ function ownsSession(change,session) {
+  const job=jobs.get(change);
+  return job?.session===session && !job.controller.signal.aborted;
  }
  function control(change,action,provider) {
   requireChange(change);
   const state = row(change), job = jobs.get(change);
   if (action === 'pause') {
-   if (job) { job.reason = 'Paused by the engineer.'; job.controller.abort(); }
+   if (job) { job.reason = 'Paused. You can use the session terminal and resume when ready.'; job.controller.abort(); }
   } else if (action === 'disable') {
    assertIdle(change);
    run('DELETE FROM initiative_automation WHERE change_id=?',change);
@@ -62,6 +59,7 @@ function createInitiativeAutomation({db,get,run,id,workflowFor,latest,captureKin
     const artifacts = () => kinds.map(kind => latest(change,kind));
     const verify = () => artifacts().every(a => a?.content.trim());
     const consult = async context => {
+     job.activity = context.artifacts ? 'Reviewing shared artifacts' : 'Reviewing the coding session';
      const decision = await consultEngineer(provider,{stage,initiative:requireChange(change),...context},id(),signal,()=>{});
      signal.throwIfAborted();
      if (decision.action === 'pause') throw Error(decision.message || 'The engineer agent reported a blocker.');
@@ -78,18 +76,21 @@ function createInitiativeAutomation({db,get,run,id,workflowFor,latest,captureKin
      }
      continue;
     }
+    job.activity = 'Starting the coding session';
     const session = driver.open(change,stage,provider);
     job.session = session.id;
     lastSessions.set(change,session.id);
     let capture = session.captureId, reviewed = null;
     for (let turn=0;turn<20;turn++) {
      signal.throwIfAborted();
+     job.activity = capture ? 'Waiting for shared artifacts' : 'Waiting for the coding agent';
      const observation = await driver.observe(session.id,capture,signal);
      if (observation.captured) reviewed = artifacts();
      const decision = await consult({...observation,artifacts:reviewed});
      signal.throwIfAborted();
      if (decision.action === 'complete') {
       if (!reviewed || !verify()) throw Error('Generate shared artifacts before completing the step.');
+      job.activity = stage==='planning' ? 'Approving the plan and test data' : 'Completing the step';
       driver.finish(change,stage,reviewed,session.id);
       await driver.close(session.id);
       job.session = null;
@@ -114,6 +115,6 @@ function createInitiativeAutomation({db,get,run,id,workflowFor,latest,captureKin
    run("UPDATE initiative_automation SET status='paused',stage=?,reason=? WHERE change_id=?",stage,job.reason || error.message,change);
   } finally { jobs.delete(change); }
  }
- return {control,status,assertIdle,workflowChanged,takeover,approved(){}};
+ return {control,status,assertIdle,workflowChanged,ownsSession,approved(){}};
 }
 module.exports = {createInitiativeAutomation};
