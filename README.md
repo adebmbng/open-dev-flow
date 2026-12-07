@@ -41,7 +41,7 @@ Open `http://100.x.y.z:3210` on the other device. If you prefer its Tailscale DN
 
 **Network access grants control of this machine.** The app has no user authentication; anyone who can reach it can use terminals and agents with your user permissions. Restrict access using Tailscale policy and your firewall, and bind to the Tailscale IP rather than all interfaces when possible. Plain HTTP does not encrypt traffic outside an encrypted network. This is not a multi-user deployment.
 
-Use the **Prerequisites** link to check the selected agent CLI, Atlassian MCP, and recommended BFI skill files before starting. You can select Codacy, gcloud, Atlassian MCP, or BFI skills and start an interactive setup agent on that page. The selected agent must already be installed; it uses its normal permissions, and the engineer completes any sign-in. Setup sessions run independently of initiatives and can be reattached while the server remains running. The page is advisory and you can continue with missing items. Skill file detection does not confirm that a plugin is enabled, and MCP configuration does not necessarily confirm authentication or connectivity. Some workflow steps have their own requirements; implementation review requires its review skill files.
+Use the **Prerequisites** link to check the selected agent CLI, Atlassian MCP, and recommended BFI skill files before starting. You can select Codacy, gcloud, Atlassian MCP, BFI skills, or the debug bible and start an interactive setup agent on that page. The selected agent must already be installed; it uses its normal permissions, and the engineer completes any sign-in. Setup sessions run independently of initiatives and can be reattached while the server remains running. The page is advisory and you can continue with missing items. Skill file detection does not confirm that a plugin is enabled, and MCP configuration does not necessarily confirm authentication or connectivity. Some workflow steps have their own requirements; implementation review requires its review skill files.
 
 State, artifacts, and terminal logs are stored under `.workflow/` by default. Set `WORKFLOW_DATA_DIR` to use another directory. The `.workflow/` and `projects/` directories and installed dependencies are ignored by Git. Terminal output can contain sensitive information, so protect the data directory as you would the associated checkouts.
 
@@ -50,6 +50,25 @@ Run the automated checks with:
 ```sh
 npm test
 ```
+
+## Debug bible setup
+
+The optional debug bible is a team-owned Git repository with a `master` branch. Ask your team for its repository URL and ensure you have Git access and permission to push to `master`. From the open-dev-flow checkout, install the same portable skill for both Claude Code and Codex:
+
+```sh
+# Replace these values with your team's repository and preferred checkout path.
+BIBLE_URL='<team-git-repository-url>'
+BIBLE_PATH="$HOME/debug-bible"
+git clone --branch master "$BIBLE_URL" "$BIBLE_PATH"
+git config --global debugBible.path "$BIBLE_PATH"
+mkdir -p "$HOME/.codex/skills/debug-bible" "$HOME/.claude/skills/debug-bible"
+cp skills/debug-bible/SKILL.md "$HOME/.codex/skills/debug-bible/SKILL.md"
+cp skills/debug-bible/SKILL.md "$HOME/.claude/skills/debug-bible/SKILL.md"
+```
+
+If you already have the checkout, use its absolute path in `git config` instead of cloning it. Restart your agent to pick up the installed skill. You can also choose **Debug bible and Claude Code / Codex skills** on the Prerequisites page and give the setup agent the repository URL and checkout path. The check only verifies the configured path is a Git checkout; it does not verify remote access or branch status.
+
+The workspace debug step includes these instructions directly for all supported agents. Standalone Claude Code and Codex sessions can invoke `debug-bible` when debugging; skill selection outside the workspace depends on the agent. At the start of an investigation, the agent pulls `origin/master` with fast-forward only and looks for related records. When the investigation is finished, it writes the evidence and follow-ups, commits the record, and pushes to `master`. It reports configuration, synchronization, conflict, or permission failures and continues diagnosis without claiming the record was published. Protect shared records from secrets and unnecessary sensitive data.
 
 ## Workflow
 
