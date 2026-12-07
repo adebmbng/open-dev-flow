@@ -59,7 +59,9 @@ if (provider === 'codex' && !args.includes('exec')) {
   const engineer=line.match(/^Read (".*?") and atomically write the decision JSON to (".*?")\\./);
   if(engineer){
    const context=JSON.parse(fs.readFileSync(JSON.parse(engineer[1]),'utf8'));
-   const decision={action:context.artifacts?'complete':'capture',message:''};
+   const decision=context.stage==='planning' && !context.artifacts && !context.terminal.includes('Confirmed choice A and test B')
+    ? {action:'message',message:'Confirmed choice A\\nand test B'}
+    : {action:context.artifacts?'complete':'capture',message:''};
    fs.writeFileSync(JSON.parse(engineer[2]),JSON.stringify(decision));
    ready();
    return;
@@ -70,6 +72,8 @@ if (provider === 'codex' && !args.includes('exec')) {
    fs.writeFileSync(match[1]+'.tmp',JSON.stringify(result));
    fs.renameSync(match[1]+'.tmp',match[1]);
    ready();
+  } else if(line==='Confirmed choice A and test B'){
+   process.stdout.write('Confirmed choice A and test B\\n');
   } else ready();
  });
  ready();
