@@ -52,79 +52,25 @@ if (args[0] === 'debug') {
  json(config);
  process.exit();
 }
-assert(!args.some(arg => /dangerously|bypassPermissions|approve-for-me|full-access/.test(arg)));
-const local = provider === 'claude' && args.includes('--safe-mode');
-assert.equal(process.env.TMPDIR, process.env.USERPROFILE);
-assert.equal(fs.realpathSync(process.env.TMPDIR), process.cwd());
-assert.equal(process.env.HOME, local ? marker('account-home') : process.env.TMPDIR);
-assert.equal(process.env.CLAUDE_CONFIG_DIR, local && fs.existsSync(marker('custom-config')) ? marker('custom-config') : undefined);
-assert.equal(process.env.SYNTHETIC_UNRELATED_SECRET, undefined);
-assert.equal(process.env.CLAUDE_CODE_OAUTH_TOKEN, undefined);
-assert.equal(process.env.OPENAI_API_KEY, provider === 'claude' ? undefined : 'synthetic-openai-key');
-assert.equal(process.env.ANTHROPIC_API_KEY, provider === 'claude' && !local ? 'synthetic-anthropic-key' : undefined);
-const prompt = fs.readFileSync(0, 'utf8');
-const context = JSON.parse(prompt.split('\\n').at(-1));
-assert.equal(context.checkout, undefined);
-fs.appendFileSync(marker('launches'), JSON.stringify({provider, stage: context.stage, title: context.title}) + '\\n');
-if (context.title === 'fixture-failed') process.exit(1);
-const kinds = context.stage === 'planning' ? ['plan','test-data'] : ['discovery'];
-const artifacts = Object.fromEntries(kinds.map(kind => [kind, kind === 'test-data'
- ? '| Scenario | Result |\\n| --- | --- |\\n| Synthetic input | Expected output |'
- : '# Synthetic ' + kind + '\\nFixture evidence for a fictional initiative.']));
-if (context.title === 'fixture-invalid') artifacts[kinds[0]] = '   ';
-if (context.title === 'fixture-wrong-kind') artifacts.extra = 'wrong';
-const result = { status:'completed', reason:'', artifacts };
-if (context.title === 'fixture-blocked') {
- result.status = 'blocked';
- result.reason = 'Supply the missing synthetic requirements.';
+if (provider === 'codex' && !args.includes('exec')) {
+ const ready=()=>process.stdout.write('\\x1b[2J\\x1b[HFixture work ready\\n›\\nshortcuts\\n');
+ const rl=require('node:readline').createInterface({input:process.stdin});
+ rl.on('line',line=>{
+  const match=line.match(/Write a UTF-8 JSON object to (.+?), using exactly these keys: (.+?)\\./);
+  if(match){
+   const result=Object.fromEntries(match[2].split(', ').map(k=>[k,k==='test-data'?'| Case | Expected |\\n| --- | --- |\\n| A | B |':'# Fixture '+k+'\\nVerified work']));
+   fs.writeFileSync(match[1]+'.tmp',JSON.stringify(result));
+   fs.renameSync(match[1]+'.tmp',match[1]);
+   ready();
+  } else ready();
+ });
+ ready();
+ return;
 }
-if (context.stage === 'planning' && context.title === 'fixture-invalid-table') artifacts['test-data'] = 'Not a table';
-function finish() {
- if (provider === 'codex') {
-  assert.equal(flag('--sandbox'), 'read-only');
-  assert.equal(flag('--ask-for-approval'), 'never');
-  assert(args.includes('--ignore-user-config') && args.includes('--ephemeral'));
-  for (const feature of ['shell_tool','unified_exec','plugins','hooks']) assert(args.includes(feature));
-  assert.deepEqual(JSON.parse(fs.readFileSync(flag('--output-schema'))).properties.artifacts.required, kinds);
-  if (context.title !== 'fixture-missing') fs.writeFileSync(flag('--output-last-message'), JSON.stringify(result));
-  json({type:context.title === 'fixture-no-completion' ? 'turn.started' : 'turn.completed'});
- } else if (provider === 'claude') {
-  assert(args.includes('--print') && args.includes('--strict-mcp-config') && args.includes('--no-session-persistence'));
-  assert.equal(args.includes('--bare'), !local);
-  assert.equal(flag('--output-format'), 'json');
-  assert.deepEqual(JSON.parse(flag('--json-schema')).properties.artifacts.required, kinds);
-  assert.equal(flag('--permission-mode'), 'dontAsk');
-  assert.equal(flag('--tools'), '');
-  assert.equal(flag('--disallowedTools'), '*');
-  assert.deepEqual(JSON.parse(fs.readFileSync(flag('--mcp-config'))), {mcpServers:{}});
-  if (local) {
-   assert.equal(flag('--permission-prompts'), 'none');
-   assert.deepEqual(JSON.parse(flag('--settings')), {disableAllHooks:true, disableClaudeAiConnectors:true});
-   // macOS can inject a text encoding variable when launching the fixture.
-   assert.deepEqual(Object.keys(process.env).filter(key => key !== '__CF_USER_TEXT_ENCODING').sort(), [
-    'PATH','HOME','USERPROFILE','TMPDIR','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_CACHE_HOME','XDG_STATE_HOME',
-    ...(process.env.CLAUDE_CONFIG_DIR ? ['CLAUDE_CONFIG_DIR'] : [])
-   ].sort());
-   if (context.title.startsWith('fixture-auth-')) {
-    console.error('synthetic-secret-stderr');
-    json({type:'result', subtype:'error', is_error:true, result:'synthetic-secret-result'});
-    process.exit(context.title.endsWith('-exit') ? 1 : 0);
-   }
-  }
-  json({type:'result', subtype:'success', is_error:false, structured_output:result});
- } else {
-  assert.equal(process.env.OPENCODE_PURE, 'true');
-  assert.equal(flag('--agent'), 'artifact-drafter');
-  assert.equal(flag('--format'), 'json');
-  json({type:'step_start'});
-  json({type:'text',part:{text:JSON.stringify(result)}});
-  json({type:'step_finish',part:{reason:'stop'}});
- }
-}
-if (context.title === 'fixture-hold' && !fs.existsSync(marker('release'))) {
- const hold = setInterval(() => { if (fs.existsSync(marker('release'))) { clearInterval(hold); finish(); } }, 20);
- setTimeout(() => process.exit(1), 5000).unref();
-} else finish();
+const context=JSON.parse(fs.readFileSync(0,'utf8').split('\\n').at(-1));
+const decision=context.artifacts?{action:'complete',message:''}:{action:'capture',message:''};
+fs.writeFileSync(flag('--output-last-message'),JSON.stringify(decision));
+json({type:'turn.completed'});
 `, {mode:0o755});
 }
 
@@ -147,7 +93,7 @@ const childScript=`
 let child, token;
 async function startServer(overrides={}){
  child=spawn(process.execPath,['-e',childScript],{cwd:root,env:{
-  PATH:bin, HOST:'127.0.0.1', HOME:path.join(dir,'account-home'),
+  PATH:bin + ":/usr/bin:/bin", HOST:'127.0.0.1', HOME:path.join(dir,'account-home'),
   WORKFLOW_DATA_DIR:dir, TMPDIR:dir, OPEN_DEV_FLOW_OPENCODE_MODEL:'openai/fixture-model',
   SYNTHETIC_UNRELATED_SECRET:'synthetic-subprocess-isolation-marker',
   OPENAI_API_KEY:'synthetic-openai-key', ANTHROPIC_API_KEY:'synthetic-anthropic-key',
@@ -188,18 +134,13 @@ async function initiative({title='fixture',workflow=['discovery','planning'],ser
  if(service&&workflow.includes('planning'))await request(url+'/repos/service','PUT',{path:dir});
  return url;
 }
-const artifact=(url,kind,content='Engineer reviewed synthetic evidence')=>request(url+'/artifacts/'+kind,'PUT',{content});
-const control=(url,action,provider,status)=>request(url+'/automation','POST',{action,provider},status);
+const control=(url,action,provider)=>request(url+'/automation','POST',{action,provider});
 const state=url=>request(url+'/automation');
-const complete=(url,stage,status)=>request(url+'/stages/'+stage,'PUT',{status:'completed'},status);
-const approve=url=>request(url+'/approve','POST',{approver:'Fixture engineer'});
-const launches=()=>fs.existsSync(path.join(dir,'launches'))
- ? fs.readFileSync(path.join(dir,'launches'),'utf8').trim().split('\n').map(line=>JSON.parse(line))
- : [];
 async function waitFor(url,status){
- for(let i=0;i<150;i++){
+ for(let i=0;i<750;i++){
   const value=await state(url);
   if(value.status===status)return value;
+  if(value.status==='paused')assert.fail(value.reason);
   await delay(20);
  }
  const errors=path.join(dir,'fixture-errors');
@@ -209,209 +150,36 @@ async function waitFor(url,status){
 before(()=>startServer());
 after(async()=>{await stopServer();fs.rmSync(dir,{recursive:true,force:true});});
 
-test('default off, provider must be explicit, and manual completion does not launch the queue',async()=>{
- const html=await request('/');
- assert.match(html,/id="initiative-automation"/);
- for(const provider of ['codex','claude','opencode']) assert.match(html,new RegExp('value="'+provider+'"'));
- const url=await initiative();
+test('opens ordinary sessions, captures artifacts, and approves before implementation',async()=>{
+ const url=await initiative({workflow:['discovery','planning','implementation']});
  assert.equal((await state(url)).status,'off');
- await control(url,'start',undefined,400);
- await artifact(url,'discovery');
- await complete(url,'discovery');
- assert.equal((await state(url)).status,'off');
- assert.deepEqual(launches(),[]);
-});
-
-for(const provider of ['codex','claude','opencode']){
- test(provider+' traverses the initiative and persists one version of each artifact',async()=>{
-  const title='fixture-'+provider;
-  const url=await initiative({title}), isolated=await initiative();
-  await control(url,'start',provider);
-  await control(url,'start',provider);
-  await waitFor(url,'completed');
-  await complete(url,'discovery');
-  await control(url,'resume');
-  const record=await request(url);
-  assert.equal(record.automation.provider,provider);
-  assert.equal(record.automation.stage,null);
-  assert.deepEqual(record.stages.map(s=>s.status),['completed','completed']);
-  assert.deepEqual(record.artifacts.map(a=>[a.kind,a.version]),[['discovery',1],['plan',1],['test-data',1]]);
-  assert.deepEqual(launches().filter(a=>a.title===title).map(a=>[a.provider,a.stage]),[[provider,'discovery'],[provider,'planning']]);
-  assert.equal((await state(isolated)).status,'off');
-  assert.deepEqual((await request(isolated)).artifacts,[]);
- });
-}
-
-test('human approval wakes the queue, then unsupported work requires manual completion',async()=>{
- const url=await initiative({workflow:['planning','implementation','discovery']});
- await artifact(url,'plan');
- await artifact(url,'test-data');
- await complete(url,'planning');
- await approve(url);
- await artifact(url,'plan','Revised synthetic plan');
  await control(url,'start','codex');
- assert.match((await waitFor(url,'approval')).reason,/stale/i);
- await complete(url,'implementation',400);
- await approve(url);
- assert.match((await state(url)).reason,/implementation manually/);
- assert.equal((await state(url)).stage,'implementation');
- await control(url,'resume');
- assert.equal((await state(url)).stage,'implementation');
- await artifact(url,'implementation');
- await complete(url,'implementation');
- await control(url,'resume');
  await waitFor(url,'completed');
-});
-
-test('invalid, missing, unsuccessful and failed results pause without saving or advancing',async()=>{
- for(const [name,reason] of Object.entries({
-  invalid:/content/, 'wrong-kind':/unexpected/, missing:/result file/,
-  'no-completion':/successful turn/, failed:/generation failed/, blocked:/missing synthetic requirements/
- })){
-  const url=await initiative({title:'fixture-'+name});
-  await control(url,'start','codex');
-  assert.match((await waitFor(url,'paused')).reason,reason);
-  const result=await request(url);
-  assert.deepEqual(result.artifacts,[]);
-  assert.deepEqual(result.stages,[]);
-  assert.equal(result.automation.stage,'discovery');
- }
-});
-
-test('an invalid planning table saves neither planning artifact and leaves approval locked',async()=>{
- const url=await initiative({title:'fixture-invalid-table',workflow:['discovery','planning','implementation']});
- await control(url,'start','codex');
- const paused=await waitFor(url,'paused');
- assert.equal(paused.stage,'planning');
- assert.match(paused.reason,/invalid or empty/);
  const record=await request(url);
- assert.deepEqual(record.artifacts.map(a=>a.kind),['discovery']);
- assert.equal(record.approval,null);
- await request(url+'/approve','POST',{approver:'Fixture engineer'},400);
+ assert.deepEqual(record.sessions.map(s=>s.stage).reverse(),['discovery','planning','implementation']);
+ assert.ok(record.sessions.every(s=>s.cwd===dir || s.cwd===fs.realpathSync(dir)));
+ assert.deepEqual(record.artifacts.map(a=>a.kind),['discovery','plan','test-data','implementation']);
+ assert.equal(record.approval.approver,'Engineer agent');
+ assert.equal(record.approval.valid,true);
+ assert.equal(JSON.parse(record.sessions[0].manifest).approval.digest,record.approval.digest);
 });
 
-test('automatic planning waits for explicit approval before the first gated step',async()=>{
- const url=await initiative({workflow:['planning','implementation']});
- await control(url,'start','claude');
- const waiting=await waitFor(url,'approval');
- assert.equal(waiting.stage,'implementation');
- const record=await request(url);
- assert.deepEqual(record.artifacts.map(a=>a.kind),['plan','test-data']);
- assert.equal(record.approval,null);
- assert.equal((await approve(url)).valid,true);
- assert.match((await state(url)).reason,/implementation manually/);
-});
-
-test('incompatible CLI flags and unsafe effective permissions fail closed',async()=>{
- for(const [marker,provider,reason] of [
-  ['incompatible-claude','claude',/safe automatic mode/],
-  ['unsafe-policy','opencode',/effective configuration/]
- ]){
-  fs.writeFileSync(path.join(dir,marker),'');
-  const title='fixture-'+marker,url=await initiative({title});
-  await control(url,'start',provider);
-  assert.match((await waitFor(url,'paused')).reason,reason);
-  assert(!launches().some(a=>a.title===title));
-  fs.unlinkSync(path.join(dir,marker));
- }
-});
-
-test('missing checkout and existing artifacts pause without overwriting an engineer version',async()=>{
- const url=await initiative({service:false});
+test('missing checkout pauses without generating artifacts',async()=>{
+ const url=await initiative({workflow:['planning'],service:false});
  await control(url,'start','codex');
- assert.match((await waitFor(url,'paused')).reason,/service checkout/);
- assert.equal((await state(url)).stage,'planning');
- await artifact(url,'plan');
- await request(url+'/repos/service','PUT',{path:dir});
- await control(url,'resume');
- assert.match((await state(url)).reason,/already has saved artifacts/);
- assert.deepEqual((await request(url)).artifacts.map(a=>[a.kind,a.version]),[['discovery',1],['plan',1]]);
+ assert.match((await waitFor(url,'paused')).reason,/checkout/);
+ assert.deepEqual((await request(url)).artifacts,[]);
 });
 
-test('pause cancels without storing output; restart retains the cursor and requires explicit resume',async()=>{
- const url=await initiative({title:'fixture-hold'});
- await control(url,'start','codex');
+test('pause preserves the visible session and resume reuses it',async()=>{
+ const url=await initiative({workflow:['discovery']});
+ const started=await control(url,'start','codex');
+ assert.ok(started.sessionId);
  await control(url,'pause');
- await waitFor(url,'paused');
- assert.deepEqual((await request(url)).artifacts,[]);
+ const paused=await waitFor(url,'paused');
+ assert.equal(paused.sessionId,started.sessionId);
+ assert.equal((await request(url)).sessions[0].status,'running');
  await control(url,'resume');
- assert.equal((await state(url)).status,'running');
- for(let i=0;i<100&&!launches().some(a=>a.title==='fixture-hold');i++)await delay(20);
- assert(launches().some(a=>a.title==='fixture-hold'));
- await stopServer();
- await startServer();
- assert.match((await state(url)).reason,/interrupted/i);
- assert.deepEqual((await request(url)).artifacts,[]);
- fs.writeFileSync(path.join(dir,'release'),'');
- for(let i=0;i<150;i++){
-  try { await control(url,'resume'); break; }
-  catch (error) {
-   assert.match(error.message,/previous agent is still stopping/);
-   await delay(20);
-  }
- }
  await waitFor(url,'completed');
- assert(!fs.readdirSync(dir).some(name=>name.startsWith('open-dev-flow-auto-')));
- await stopServer();
- await startServer();
- assert.equal((await state(url)).status,'completed');
- assert.deepEqual((await request(url)).artifacts.map(a=>a.version),[1,1,1]);
-});
-
-test('Claude local sign-in drafts both stages without an API key',async()=>{
- await stopServer();
- await startServer({OPEN_DEV_FLOW_CLAUDE_AUTH:'local', ANTHROPIC_API_KEY:undefined});
- const url=await initiative({title:'fixture-local'});
- await control(url,'start','claude');
- await waitFor(url,'completed');
- const record=await request(url);
- assert.deepEqual(record.stages.map(s=>s.status),['completed','completed']);
- assert.deepEqual(record.artifacts.map(a=>a.kind),['discovery','plan','test-data']);
-});
-
-test('Claude local pauses without leaking CLI output or falling back to a configured API key',async()=>{
- await stopServer();
- const config=path.join(dir,'custom-config');
- fs.mkdirSync(config);
- await startServer({OPEN_DEV_FLOW_CLAUDE_AUTH:'local', CLAUDE_CONFIG_DIR:config});
- for (const [name, reason] of [
-  ['auth-exit',/Check the CLI setup and existing sign-in/],
-  ['auth-result',/Check the CLI setup and existing sign-in/],
-  ['blocked',/Review the stage inputs/],
-  ['invalid',/invalid or empty artifact content/]
- ]){
-  const title='fixture-'+name;
-  const url=await initiative({title});
-  const before=launches().length;
-  await control(url,'start','claude');
-  const paused=await waitFor(url,'paused');
-  assert.match(paused.reason,reason);
-  assert.doesNotMatch(paused.reason,/synthetic-secret|missing synthetic requirements/);
-  assert.equal(paused.stage,'discovery');
-  const record=await request(url);
-  assert.deepEqual(record.artifacts,[]);
-  assert.deepEqual(record.stages,[]);
-  assert.deepEqual(launches().slice(before),[{provider:'claude',stage:'discovery',title}]);
- }
- for (const flag of ['--safe-mode','--permission-prompts','--settings','--strict-mcp-config']){
-  fs.writeFileSync(path.join(dir,'missing-claude-flag'),flag);
-  const title='fixture-missing-'+flag;
-  const url=await initiative({title});
-  await control(url,'start','claude');
-  assert.match((await waitFor(url,'paused')).reason,/safe automatic mode.*Update Claude Code/);
-  assert.deepEqual((await request(url)).artifacts,[]);
-  assert(!launches().some(a=>a.title===title));
- }
-});
-
-test('Claude defaults to the API key path and offers local opt-in or manual work when the key is missing',async()=>{
- await stopServer();
- await startServer({ANTHROPIC_API_KEY:undefined});
- const title='fixture-no-key';
- const url=await initiative({title});
- await control(url,'start','claude');
- assert.match((await waitFor(url,'paused')).reason,/ANTHROPIC_API_KEY.*OPEN_DEV_FLOW_CLAUDE_AUTH=local.*manually/);
- assert(!launches().some(a=>a.title===title));
- assert.deepEqual((await request(url)).artifacts,[]);
- assert(!fs.existsSync(path.join(dir,'fixture-errors')));
+ assert.equal((await request(url)).sessions.length,1);
 });

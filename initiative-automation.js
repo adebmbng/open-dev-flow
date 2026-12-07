@@ -1,199 +1,119 @@
 'use strict';
+const { providers, consultEngineer } = require('./automatic-agents');
+const { setTimeout: delay } = require('node:timers/promises');
 
-const { providers, launchAutomaticAgent, cleanScratch } = require('./automatic-agents');
-
-const automaticStages = { discovery: ['discovery'], planning: ['plan', 'test-data'] };
-const runningStates = ['queued', 'running', 'cancelling'];
-const off = { provider: null, status: 'off', stage: null, reason: '' };
-
-function processExists(pid) {
- if (!pid) return false;
- try { process.kill(pid, 0); return true; }
- catch (error) { return error.code !== 'ESRCH'; }
-}
-
-function createInitiativeAutomation({
- db, get, all, run, id, now, workflowFor, latest, approval, approvalGatedStages,
- captureKinds, requireChange, contextFor
-}) {
+function createInitiativeAutomation({db,get,run,id,workflowFor,latest,captureKinds,requireChange,driver}) {
  db.exec(`CREATE TABLE IF NOT EXISTS initiative_automation (
   change_id TEXT PRIMARY KEY, provider TEXT NOT NULL, status TEXT NOT NULL,
   stage TEXT, reason TEXT NOT NULL DEFAULT '', attempt TEXT, owner_pid INTEGER, child_pid INTEGER
  )`);
- const controllers = new Map();
- const row = change => get('SELECT * FROM initiative_automation WHERE change_id=?', change);
- const tx = work => {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-   const result = work();
-   db.exec('COMMIT');
-   return result;
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
- };
- function recover(change) {
-  const state = row(change);
-  if (state && runningStates.includes(state.status) && !processExists(state.owner_pid)) {
-   run(`UPDATE initiative_automation SET status='paused', reason=?, owner_pid=NULL
-        WHERE change_id=? AND status=? AND owner_pid=?`, 'Server interrupted the run. Resume after the previous agent stops.', change, state.status, state.owner_pid);
-  }
-  const recovered = row(change);
-  if (recovered?.status === 'paused' && !recovered.owner_pid && recovered.attempt && !processExists(recovered.child_pid)) {
-   try {
-    cleanScratch(recovered.attempt);
-    run('UPDATE initiative_automation SET attempt=NULL, child_pid=NULL WHERE change_id=? AND attempt=?', change, recovered.attempt);
-   } catch { /* Retry scratch cleanup on the next status read. */ }
-  }
-  return row(change);
- }
+ db.exec("UPDATE initiative_automation SET status='paused', reason='Server restarted. Inspect the previous session before resuming.' WHERE status IN ('running','queued','cancelling','approval')");
+ const jobs = new Map();
+ const lastSessions = new Map();
+ const row = change => get('SELECT * FROM initiative_automation WHERE change_id=?',change);
  function status(change) {
-  const state = recover(change);
-  return state ? { provider: state.provider, status: state.status, stage: state.stage, reason: state.reason } : off;
+  const state = row(change);
+  return {provider:state?.provider ?? null,status:state?.status ?? 'off',stage:state?.stage ?? null,
+   reason:state?.reason ?? '',sessionId:jobs.get(change)?.session ?? lastSessions.get(change) ?? null};
  }
  function assertIdle(change) {
-  if (runningStates.includes(status(change).status)) throw Error('Pause initiative automation before changing this workflow or starting a manual session.');
+  if (jobs.has(change)) throw Error('Pause automation before changing the workflow or starting another session.');
  }
- function setState(change, state, stage, reason = '') {
-  run('UPDATE initiative_automation SET status=?, stage=?, reason=? WHERE change_id=?', state, stage, reason, change);
+ function workflowChanged(change) {
+  run("UPDATE initiative_automation SET status='paused' WHERE change_id=? AND status='completed'",change);
  }
- function control(change, action, provider) {
+ function takeover(change,session) {
+  const job = jobs.get(change);
+  if (job?.session === session) {
+   job.reason = 'Engineer took control. Resume when ready.';
+   job.controller.abort();
+  }
+ }
+ function control(change,action,provider) {
   requireChange(change);
-  let launch;
-  tx(() => {
-   const state = recover(change);
-   if (action === 'pause') {
-    if (!state || state.status === 'off' || state.status === 'completed') return;
-    if (state.status === 'running' && !controllers.has(state.attempt)) {
-     throw Error('Pause the run from the server that owns it.');
-    }
-    if (state.status !== 'cancelling') setState(change, state.status === 'running' ? 'cancelling' : 'paused', state.stage, 'Paused by the engineer.');
-    controllers.get(state.attempt)?.abort();
-    return;
-   }
-   if (action === 'disable') {
-    assertIdle(change);
-    if (processExists(state?.child_pid)) throw Error('Wait for the interrupted agent to stop first.');
-    run('DELETE FROM initiative_automation WHERE change_id=?', change);
-    return;
-   }
-   if (action !== 'start' && action !== 'resume') throw Error('Unknown automation action.');
-   if (runningStates.includes(state?.status) || state?.status === 'completed') return;
-   if (action === 'start') {
-    if (state) throw Error('Use Resume for this initiative, or turn automation off to choose another provider.');
-    if (!providers.includes(provider)) throw Error('Choose an automatic agent provider.');
-    run("INSERT INTO initiative_automation(change_id,provider,status) VALUES(?,?,'paused')", change, provider);
-   } else if (!state) throw Error('Start initiative automation first.');
-   if (processExists(state?.child_pid)) throw Error('The previous agent is still stopping. Try Resume again once it has exited.');
-   setState(change, 'queued', state?.stage ?? null);
-   run('UPDATE initiative_automation SET owner_pid=? WHERE change_id=?', process.pid, change);
-   launch = true;
-  });
-  if (launch) pump(change);
+  const state = row(change), job = jobs.get(change);
+  if (action === 'pause') {
+   if (job) { job.reason = 'Paused by the engineer.'; job.controller.abort(); }
+  } else if (action === 'disable') {
+   assertIdle(change);
+   run('DELETE FROM initiative_automation WHERE change_id=?',change);
+   lastSessions.delete(change);
+  } else if (action === 'start' || action === 'resume') {
+   if (job || state?.status === 'completed') return status(change);
+   if (action === 'start' && (state || !providers.includes(provider))) throw Error('Choose a provider for a new run, or resume the existing run.');
+   if (action === 'resume' && !state) throw Error('Start automation first.');
+   provider = state?.provider ?? provider;
+   if (!state) run("INSERT INTO initiative_automation(change_id,provider,status) VALUES(?,?,'paused')",change,provider);
+   const next = {controller:new AbortController()};
+   jobs.set(change,next);
+   void execute(change,provider,next);
+  } else throw Error('Unknown automation action.');
   return status(change);
  }
-
- function nextStage(change, workflow) {
-  const statuses = new Map(all('SELECT stage,status FROM stages WHERE change_id=?', change).map(s => [s.stage, s.status]));
-  for (const stage of workflow) {
-   const status = statuses.get(stage);
-   if (status === 'skipped') continue; // Explicit engineer decision saved in the workflow.
-   if (status !== 'completed') return stage;
-   if ((captureKinds[stage] || []).some(kind => !latest(change, kind)?.content.trim())) {
-    throw Error(`Save the missing artifacts for completed step ${stage} before resuming.`);
-   }
-  }
-  return null;
- }
-
- function pump(change, afterAttempt) {
-  let job;
+ async function execute(change,provider,job) {
+  const signal = job.controller.signal;
+  let stage = null;
   try {
-   job = tx(() => {
-    const state = row(change);
-    if (!state || (afterAttempt ? state.attempt !== afterAttempt || state.status !== 'running' : state.status !== 'queued' && state.status !== 'approval')) return;
-    let stage = null;
-    const finish = (status, reason) => {
-     setState(change, status, stage, reason);
-     run('UPDATE initiative_automation SET attempt=NULL, owner_pid=NULL, child_pid=NULL WHERE change_id=?', change);
+   for (stage of workflowFor(change)) {
+    signal.throwIfAborted();
+    const saved = get('SELECT status FROM stages WHERE change_id=? AND stage=?',change,stage)?.status;
+    if (saved === 'skipped') continue;
+    const kinds = captureKinds[stage];
+    const artifacts = () => kinds.map(kind => latest(change,kind));
+    const verify = () => artifacts().every(a => a?.content.trim());
+    const consult = async context => {
+     const decision = await consultEngineer(provider,{stage,initiative:requireChange(change),...context},id(),signal,()=>{});
+     signal.throwIfAborted();
+     if (decision.action === 'pause') throw Error(decision.message || 'The engineer agent reported a blocker.');
+     return decision;
     };
-    try {
-     const workflow = workflowFor(change);
-     stage = nextStage(change, workflow);
-     if (!stage) return finish('completed', '');
-     if (get("SELECT id FROM sessions WHERE change_id=? AND status='running'", change)) {
-      return finish('paused', 'Stop the active manual session before resuming automation.');
+    run("UPDATE initiative_automation SET status='running',stage=?,reason='' WHERE change_id=?",stage,change);
+    if (saved === 'completed') {
+     if (!verify()) throw Error('A completed step is missing required artifacts.');
+     if (stage === 'planning' && !driver.approved(change)) {
+      const snapshot = artifacts();
+      if ((await consult({task:'Review saved plan and test data for approval. Complete to approve.',artifacts:snapshot})).action !== 'complete')
+       throw Error('The engineer agent did not approve the saved plan.');
+      driver.finish(change,stage,snapshot);
      }
-     if (approvalGatedStages.includes(stage) && !approval(change)?.valid) {
-      return finish('approval', approval(change) ? 'Approval is stale. Review and approve the current plan and test data.' : 'Approve the current plan and test data to continue.');
-     }
-     const kinds = Object.hasOwn(automaticStages, stage) && automaticStages[stage];
-     if (!kinds) return finish('paused', `Complete ${stage} manually, save its artifacts, then resume automation.`);
-     if (get("SELECT status FROM stages WHERE change_id=? AND stage=? AND status IN ('blocked','awaiting engineer')", change, stage)) {
-      return finish('paused', 'Resolve the stage status before resuming automation.');
-     }
-     if (kinds.some(kind => latest(change, kind))) {
-      return finish('paused', 'This step already has saved artifacts. Review or finish it manually before resuming.');
-     }
-     const context = contextFor(change, stage);
-     const attempt = id();
-     setState(change, 'running', stage);
-     run('UPDATE initiative_automation SET attempt=?, owner_pid=?, child_pid=NULL WHERE change_id=?', attempt, process.pid, change);
-     return { stage, kinds, context, attempt, provider: state.provider };
-    } catch (error) { return finish('paused', error.message); }
-   });
-  } catch (error) {
-   // The durable claim remains available for recovery if the database is unavailable.
-   console.error('Could not update initiative automation:', error.message);
-   return;
-  }
-  if (job) void generate(change, job);
- }
-
- async function generate(change, job) {
-  const { stage, attempt, provider, kinds, context } = job;
-  const controller = new AbortController();
-  controllers.set(attempt, controller);
-  try {
-   const artifacts = await launchAutomaticAgent(provider, kinds, context, attempt, controller.signal, pid => {
-    const claim = run("UPDATE initiative_automation SET child_pid=? WHERE change_id=? AND attempt=? AND status='running'", pid, change, attempt);
-    if (!claim.changes) throw Error('The automatic attempt no longer owns this step.');
-   });
-   const saved = tx(() => {
-    const current = row(change);
-    if (current?.attempt !== attempt || current.status !== 'running') return false;
-    if (nextStage(change, workflowFor(change)) !== stage ||
-        JSON.stringify(contextFor(change, stage)) !== JSON.stringify(context) ||
-        kinds.some(kind => latest(change, kind))) {
-     throw Error('Workflow inputs changed during generation. Review them before resuming.');
+     continue;
     }
-    for (const kind of kinds) run('INSERT INTO artifacts VALUES(?,?,?,?,?)', change, kind, 1, artifacts[kind], now());
-    run("INSERT OR REPLACE INTO stages VALUES(?,?,'completed')", change, stage);
-    const next = nextStage(change, workflowFor(change));
-    setState(change, next ? 'running' : 'completed', next);
-    run('UPDATE initiative_automation SET child_pid=NULL WHERE change_id=?', change);
-    if (!next) run('UPDATE initiative_automation SET attempt=NULL, owner_pid=NULL WHERE change_id=?', change);
-    return Boolean(next);
-   });
-   if (saved) pump(change, attempt);
-   else pauseAttempt(change, attempt);
+    const session = driver.open(change,stage,provider);
+    job.session = session.id;
+    lastSessions.set(change,session.id);
+    let capture = session.captureId, reviewed = null;
+    for (let turn=0;turn<20;turn++) {
+     signal.throwIfAborted();
+     const observation = await driver.observe(session.id,capture,signal);
+     if (observation.captured) reviewed = artifacts();
+     const decision = await consult({...observation,artifacts:reviewed});
+     signal.throwIfAborted();
+     if (decision.action === 'complete') {
+      if (!reviewed || !verify()) throw Error('Generate shared artifacts before completing the step.');
+      driver.finish(change,stage,reviewed,session.id);
+      await driver.close(session.id);
+      job.session = null;
+      lastSessions.delete(change);
+      break;
+     }
+     if (decision.action === 'capture') {
+      if (reviewed) throw Error('Request revisions before recapturing.');
+      if (observation.capturePending) throw Error('The coding agent still needs to finish the existing capture.');
+      capture = driver.capture(session.id,observation.revision);
+     } else {
+      driver.send(session.id,decision.message,observation.revision);
+      if (!observation.capturePending) capture = null;
+      reviewed = null;
+     }
+     if (turn === 19) throw Error('The engineer agent reached the turn limit.');
+     await delay(500,undefined,{signal});
+    }
+   }
+   run("UPDATE initiative_automation SET status='completed',stage=NULL,reason='' WHERE change_id=?",change);
   } catch (error) {
-   pauseAttempt(change, attempt, error.message);
-  } finally { controllers.delete(attempt); }
+   run("UPDATE initiative_automation SET status='paused',stage=?,reason=? WHERE change_id=?",stage,job.reason || error.message,change);
+  } finally { jobs.delete(change); }
  }
- function pauseAttempt(change, attempt, reason) {
-  run(`UPDATE initiative_automation SET status='paused', reason=CASE WHEN status='cancelling' THEN reason ELSE ? END,
-   attempt=NULL, owner_pid=NULL, child_pid=NULL WHERE change_id=? AND attempt=? AND status IN ('running','cancelling')`,
-  reason || 'Automatic generation interrupted.', change, attempt);
- }
- function approved(change) {
-  if (status(change).status === 'approval') pump(change);
- }
-
- function workflowChanged(change) {
-  run(`UPDATE initiative_automation SET status='paused', reason=?
-       WHERE change_id=? AND status='completed'`, 'Workflow changed. Resume to check the remaining steps.', change);
- }
-
- return { control, status, assertIdle, approved, workflowChanged };
+ return {control,status,assertIdle,workflowChanged,takeover,approved(){}};
 }
-
-module.exports = { createInitiativeAutomation };
+module.exports = {createInitiativeAutomation};
