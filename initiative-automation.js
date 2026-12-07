@@ -1,5 +1,5 @@
 'use strict';
-const { providers, consultEngineer } = require('./automatic-agents');
+const providers = ['codex','claude','opencode'];
 const { setTimeout: delay } = require('node:timers/promises');
 
 function createInitiativeAutomation({db,get,run,id,workflowFor,latest,captureKinds,requireChange,driver}) {
@@ -14,7 +14,7 @@ function createInitiativeAutomation({db,get,run,id,workflowFor,latest,captureKin
  function status(change) {
   const state = row(change);
   return {provider:state?.provider ?? null,status:state?.status ?? 'off',stage:state?.stage ?? null,
-   reason:state?.reason ?? '',engineerActivity:jobs.get(change)?.activity ?? null,sessionId:jobs.get(change)?.session ?? lastSessions.get(change) ?? null};
+   reason:state?.reason ?? '',engineerSessionId:driver.engineerSession(change) ?? null,engineerActivity:jobs.get(change)?.activity ?? null,sessionId:jobs.get(change)?.session ?? lastSessions.get(change) ?? null};
  }
  function assertIdle(change) {
   if (jobs.has(change)) throw Error('Pause automation before changing the workflow or starting another session.');
@@ -24,7 +24,7 @@ function createInitiativeAutomation({db,get,run,id,workflowFor,latest,captureKin
  }
  function ownsSession(change,session) {
   const job=jobs.get(change);
-  return job?.session===session && !job.controller.signal.aborted;
+  return !!job && (job.session===session || job.engineer===session) && !job.controller.signal.aborted;
  }
  function control(change,action,provider) {
   requireChange(change);
@@ -35,6 +35,8 @@ function createInitiativeAutomation({db,get,run,id,workflowFor,latest,captureKin
    assertIdle(change);
    run('DELETE FROM initiative_automation WHERE change_id=?',change);
    lastSessions.delete(change);
+   const engineer=driver.engineerSession(change);
+   if(engineer)void driver.close(engineer).catch(console.error);
   } else if (action === 'start' || action === 'resume') {
    if (job || state?.status === 'completed') return status(change);
    if (action === 'start' && (state || !providers.includes(provider))) throw Error('Choose a provider for a new run, or resume the existing run.');
@@ -60,7 +62,8 @@ function createInitiativeAutomation({db,get,run,id,workflowFor,latest,captureKin
     const verify = () => artifacts().every(a => a?.content.trim());
     const consult = async context => {
      job.activity = context.artifacts ? 'Reviewing shared artifacts' : 'Reviewing the coding session';
-     const decision = await consultEngineer(provider,{stage,initiative:requireChange(change),...context},id(),signal,()=>{});
+     job.engineer ??= driver.openEngineer(change,provider);
+     const decision = await driver.consult(job.engineer,{stage,initiative:requireChange(change),...context},signal);
      signal.throwIfAborted();
      if (decision.action === 'pause') throw Error(decision.message || 'The engineer agent reported a blocker.');
      return decision;
@@ -79,6 +82,7 @@ function createInitiativeAutomation({db,get,run,id,workflowFor,latest,captureKin
     job.activity = 'Starting the coding session';
     const session = driver.open(change,stage,provider);
     job.session = session.id;
+    job.engineer ??= driver.openEngineer(change,provider);
     lastSessions.set(change,session.id);
     let capture = session.captureId, reviewed = null;
     for (let turn=0;turn<20;turn++) {
@@ -110,6 +114,8 @@ function createInitiativeAutomation({db,get,run,id,workflowFor,latest,captureKin
      await delay(500,undefined,{signal});
     }
    }
+   const engineer=job.engineer ?? driver.engineerSession(change);
+   if(engineer)await driver.close(engineer);
    run("UPDATE initiative_automation SET status='completed',stage=NULL,reason='' WHERE change_id=?",change);
   } catch (error) {
    run("UPDATE initiative_automation SET status='paused',stage=?,reason=? WHERE change_id=?",stage,job.reason || error.message,change);

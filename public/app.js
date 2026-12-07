@@ -51,6 +51,11 @@ function renderAutomation(){
  const label={off:'Off',queued:'Queued',running:'Running',cancelling:'Stopping',paused:'Paused',approval:'Waiting for approval',completed:'Workflow complete'}[status];
  const title=boot.stages.find(s=>s.id===cursor)?.title||cursor;
  $('#automation-status').textContent=[label,automationProviders[provider],title,reason].filter(Boolean).join(' · ');
+ const engineerButton=$('#open-engineer-session');
+ if(engineerButton){
+  engineerButton.hidden=!change.automation.engineerSessionId;
+  engineerButton.onclick=()=>{switchTab('handoff');attach(change.automation.engineerSessionId);};
+ }
  const engineerStatus=$('#engineer-agent-status');
  if(engineerStatus){
   engineerStatus.hidden=!busy;
@@ -72,7 +77,7 @@ function renderHistory(){const sessions=change.sessions.filter(x=>x.stage===stag
 function switchTab(t){$$('.tabs button').forEach(b=>b.classList.toggle('active',b.dataset.tab===t));$$('.tab').forEach(el=>el.hidden=el.id!==t);if(t!=='handoff'&&$('#agent-terminal-panel').classList.contains('expanded'))setTerminalExpanded(false);if(t==='handoff')setTimeout(resizeAgent,50);if(t!=='shell'&&$('#shell-terminal-panel').classList.contains('expanded'))setShellExpanded(false);if(t==='shell')setTimeout(()=>resizeShell(),50)}
 function updateCapture(){const s=change?.sessions.find(x=>x.id===attached);const ready=!!(s&&s.stage===stage&&s.status==='running'&&socket?.readyState===1);const pending=!!(activeCapture&&activeCapture.sessionId===attached&&ready);$('#capture').disabled=!ready||pending;$('#cancel-capture').hidden=!(boot.captureRecovery&&pending);$('#send-followup').disabled=!(ready&&stage==='discovery');$('#followup-form').hidden=stage!=='discovery';}
 function detachAgent(){const old=socket;socket=null;attached=null;activeCapture=null;if(old)old.close();if(term)term.reset();$('#session-state').textContent='No session attached';$('#capture-state').textContent='';if(boot)updateCapture();if(change)renderActiveSessions();}
-function attach(id){detachAgent();attached=id;term.reset();$('#session-state').textContent='Connecting';const ws=new WebSocket(`ws://${location.host}/?id=${encodeURIComponent(id)}&token=${encodeURIComponent(boot.token)}`);socket=ws;renderActiveSessions();ws.onopen=()=>{if(socket!==ws)return;$('#session-state').textContent='Connected';updateCapture();resizeAgent();if(boot.captureRecovery)restoreCapture(id)};ws.onmessage=e=>{if(socket!==ws)return;const m=JSON.parse(e.data);if(m.type==='output')term.write(m.data);if(m.type==='exit'){$('#session-state').textContent=`Exited (${m.code})`;openChange(change.id)}};ws.onclose=()=>{if(socket!==ws)return;$('#session-state').textContent='Disconnected';updateCapture();renderActiveSessions()};}
+function attach(id){detachAgent();attached=id;term.reset();$('#session-state').textContent='Connecting';const ws=new WebSocket(`ws://${location.host}/?id=${encodeURIComponent(id)}&token=${encodeURIComponent(boot.token)}`);socket=ws;renderActiveSessions();ws.onopen=()=>{if(socket!==ws)return;$('#session-state').textContent=id===change?.automation?.engineerSessionId?'Engineer agent connected':'Connected';updateCapture();resizeAgent();if(boot.captureRecovery)restoreCapture(id)};ws.onmessage=e=>{if(socket!==ws)return;const m=JSON.parse(e.data);if(m.type==='output')term.write(m.data);if(m.type==='exit'){$('#session-state').textContent=`Exited (${m.code})`;openChange(change.id)}};ws.onclose=()=>{if(socket!==ws)return;$('#session-state').textContent='Disconnected';updateCapture();renderActiveSessions()};}
 function sendAgent(data){if(socket?.readyState===1&&change?.sessions.some(s=>s.id===attached&&s.stage===stage&&s.status==='running'))socket.send(JSON.stringify({type:'input',data}))}
 function sendShell(data){if(shellSocket?.readyState===1)shellSocket.send(JSON.stringify({type:'input',data}))}
 let agentKeys={transform:d=>d},shellKeys={transform:d=>d};
@@ -130,7 +135,7 @@ async function pollAutomation(){
   current.artifacts=updated.artifacts;
   current.sessions=updated.sessions;
   current.approval=updated.approval;
-  if(updated.automation.status==='running' && updated.automation.sessionId && updated.automation.sessionId!==prior.sessionId){
+  if((!attached || attached!==updated.automation.engineerSessionId) && updated.automation.status==='running' && updated.automation.sessionId && updated.automation.sessionId!==prior.sessionId){
    stage=updated.automation.stage;
    selected=currentStage().artifacts.slice();
    render();

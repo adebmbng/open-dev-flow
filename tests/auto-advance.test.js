@@ -56,6 +56,14 @@ if (provider === 'codex' && !args.includes('exec')) {
  const ready=()=>process.stdout.write('\\x1b[2J\\x1b[HFixture work ready\\n›\\nshortcuts\\n');
  const rl=require('node:readline').createInterface({input:process.stdin});
  rl.on('line',line=>{
+  const engineer=line.match(/^Read (".*?") and atomically write the decision JSON to (".*?")\\./);
+  if(engineer){
+   const context=JSON.parse(fs.readFileSync(JSON.parse(engineer[1]),'utf8'));
+   const decision={action:context.artifacts?'complete':'capture',message:''};
+   fs.writeFileSync(JSON.parse(engineer[2]),JSON.stringify(decision));
+   ready();
+   return;
+  }
   const match=line.match(/Write a UTF-8 JSON object to (.+?), using exactly these keys: (.+?)\\./);
   if(match){
    const result=Object.fromEntries(match[2].split(', ').map(k=>[k,k==='test-data'?'| Case | Expected |\\n| --- | --- |\\n| A | B |':'# Fixture '+k+'\\nVerified work']));
@@ -67,10 +75,7 @@ if (provider === 'codex' && !args.includes('exec')) {
  ready();
  return;
 }
-const context=JSON.parse(fs.readFileSync(0,'utf8').split('\\n').at(-1));
-const decision=context.artifacts?{action:'complete',message:''}:{action:'capture',message:''};
-fs.writeFileSync(flag('--output-last-message'),JSON.stringify(decision));
-json({type:'turn.completed'});
+process.exit(1);
 `, {mode:0o755});
 }
 
@@ -156,12 +161,15 @@ test('opens ordinary sessions, captures artifacts, and approves before implement
  await control(url,'start','codex');
  await waitFor(url,'completed');
  const record=await request(url);
- assert.deepEqual(record.sessions.map(s=>s.stage).reverse(),['discovery','planning','implementation']);
- assert.ok(record.sessions.every(s=>s.cwd===dir || s.cwd===fs.realpathSync(dir)));
+ const steps=record.sessions.filter(s=>s.stage!=='initiative-engineer');
+ assert.deepEqual(steps.map(s=>s.stage).reverse(),['discovery','planning','implementation']);
+ assert.equal(record.sessions.length,4);
+ assert.ok(record.automation.engineerSessionId);
+ assert.ok(steps.every(s=>s.cwd===dir || s.cwd===fs.realpathSync(dir)));
  assert.deepEqual(record.artifacts.map(a=>a.kind),['discovery','plan','test-data','implementation']);
  assert.equal(record.approval.approver,'Engineer agent');
  assert.equal(record.approval.valid,true);
- assert.equal(JSON.parse(record.sessions[0].manifest).approval.digest,record.approval.digest);
+ assert.equal(JSON.parse(steps[0].manifest).approval.digest,record.approval.digest);
 });
 
 test('missing checkout pauses without generating artifacts',async()=>{
@@ -175,12 +183,14 @@ test('pause preserves the visible session and resume reuses it',async()=>{
  const url=await initiative({workflow:['discovery']});
  const started=await control(url,'start','codex');
  assert.ok(started.sessionId);
+ assert.ok(started.engineerSessionId);
  assert.equal(started.engineerActivity,'Waiting for the coding agent');
  await control(url,'pause');
  const paused=await waitFor(url,'paused');
  assert.equal(paused.sessionId,started.sessionId);
+ assert.equal(paused.engineerSessionId,started.engineerSessionId);
  assert.equal((await request(url)).sessions[0].status,'running');
  await control(url,'resume');
  await waitFor(url,'completed');
- assert.equal((await request(url)).sessions.length,1);
+ assert.equal((await request(url)).sessions.length,2);
 });
