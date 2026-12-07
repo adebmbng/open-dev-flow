@@ -175,6 +175,7 @@ test('pause preserves the visible session and resume reuses it',async()=>{
  const url=await initiative({workflow:['discovery']});
  const started=await control(url,'start','codex');
  assert.ok(started.sessionId);
+ assert.equal(started.engineerActivity,'Waiting for the coding agent');
  await control(url,'pause');
  const paused=await waitFor(url,'paused');
  assert.equal(paused.sessionId,started.sessionId);
