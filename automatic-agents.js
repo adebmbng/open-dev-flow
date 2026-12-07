@@ -25,7 +25,7 @@ function schemaFor(kinds) {
  };
 }
 
-function validateResult(value, kinds) {
+function validateResult(value, kinds, showBlockerReason) {
  if (typeof value === 'string') {
   if (Buffer.byteLength(value) > maxResult) throw Error('Agent result exceeds the size limit.');
   try { value = JSON.parse(value); } catch { throw Error('Agent returned invalid result JSON.'); }
@@ -37,7 +37,7 @@ function validateResult(value, kinds) {
   throw Error('Agent result has missing or unexpected fields or artifact kinds.');
  }
  if (value.status === 'blocked') {
-  const reason = value.reason.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 240);
+  const reason = showBlockerReason && value.reason.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 240);
   throw Error(reason ? 'Agent reported a blocker. ' + reason : 'Agent reported a blocker. Review the stage inputs.');
  }
  if (value.reason || kinds.some(kind => {
@@ -68,13 +68,14 @@ async function configuration(provider, cwd, schema, signal) {
   fs.writeFileSync(target, JSON.stringify(value), { mode: 0o600 });
   return target;
  };
- const probe = async (args, required) => {
-  const unsupported = () => Error(`${provider} is unavailable or lacks the required safe automatic mode.`);
+ const probe = async (args, required, hint = '') => {
+  const unsupported = () => Error(`${provider} is unavailable or lacks the required safe automatic mode.${hint}`);
   let stdout;
   try {
    ({ stdout } = await execFileAsync(provider, args, { cwd, env, signal, timeout: 5000, killSignal: 'SIGKILL', maxBuffer: maxResult }));
   } catch { throw unsupported(); }
-  if (!required.every(flag => stdout.includes(flag))) throw unsupported();
+  const advertised = new Set(stdout.match(/[\w-]+/g));
+  if (!required.every(flag => advertised.has(flag))) throw unsupported();
   return stdout;
  };
  const forward = (...keys) => {
@@ -116,18 +117,38 @@ async function configuration(provider, cwd, schema, signal) {
   };
  }
  if (provider === 'claude') {
-  await probe(['--help'], ['--bare', '--tools', '--disallowedTools', '--strict-mcp-config', '--mcp-config',
-   '--permission-mode', '--json-schema', '--output-format', '--no-session-persistence']);
-  forward('ANTHROPIC_API_KEY');
+  const local = process.env.OPEN_DEV_FLOW_CLAUDE_AUTH === 'local';
+  const mode = local ? '--safe-mode' : '--bare';
+  const localFlags = ['--settings', '--permission-prompts'];
+  if (!local && !process.env.ANTHROPIC_API_KEY) {
+   throw Error('Set ANTHROPIC_API_KEY for Claude Code automation, opt in with OPEN_DEV_FLOW_CLAUDE_AUTH=local on a trusted single-user server, or complete the stage manually.');
+  }
+  await probe(['--help'], [mode, '--print', '--tools', '--disallowedTools', '--strict-mcp-config', '--mcp-config',
+   '--permission-mode', '--json-schema', '--output-format', '--no-session-persistence', ...(local ? localFlags : [])],
+   local ? ' Update Claude Code or complete the stage manually.' : '');
+  if (local) {
+   const { HOME: accountHome, CLAUDE_CONFIG_DIR: configDir } = process.env;
+   if (!accountHome || !path.isAbsolute(accountHome) || (configDir && !path.isAbsolute(configDir))) {
+    throw Error('Start the server with the signed-in OS account’s absolute HOME and, if used, an absolute CLAUDE_CONFIG_DIR, or complete the stage manually.');
+   }
+   env.HOME = accountHome;
+   if (configDir) env.CLAUDE_CONFIG_DIR = configDir;
+  } else {
+   forward('ANTHROPIC_API_KEY');
+  }
+  const localFailure = 'Claude Code local generation failed. Check the CLI setup and existing sign-in in your own terminal under the server OS account, then resume or complete the stage manually.';
   return {
-   env, args: ['--bare', '--print', '--tools', '', '--disallowedTools', '*',
+   env, showBlockerReason: !local, failureMessage: local ? localFailure : undefined,
+   args: [mode, '--print', '--tools', '', '--disallowedTools', '*',
     '--permission-mode', 'dontAsk', '--strict-mcp-config', '--mcp-config', file('mcp.json', { mcpServers: {} }),
-    '--no-session-persistence', '--output-format', 'json', '--json-schema', JSON.stringify(schema)],
+    '--no-session-persistence', '--output-format', 'json', '--json-schema', JSON.stringify(schema),
+    ...(local ? ['--settings', JSON.stringify({ disableAllHooks: true, disableClaudeAiConnectors: true }),
+     '--permission-prompts', 'none'] : [])],
    result(stdout) {
     const result = records(stdout).at(-1);
     if (result?.type !== 'result' || result.subtype !== 'success' || result.is_error !== false ||
         (result.permission_denials && (!Array.isArray(result.permission_denials) || result.permission_denials.length)) || !result.structured_output) {
-     throw Error('Claude Code did not report successful structured output.');
+     throw Error(local ? localFailure : 'Claude Code did not report successful structured output.');
     }
     return result.structured_output;
    }
@@ -246,8 +267,8 @@ async function launchAutomaticAgent(provider, kinds, context, attempt, signal, o
     signal.removeEventListener('abort', cancel);
     try {
      if (failure) throw failure;
-     if (code !== 0 || killed) throw Error(`${provider} generation failed. Check its automatic CLI and authentication setup.`);
-     resolve(validateResult(adapter.result(Buffer.concat(chunks).toString('utf8')), kinds));
+     if (code !== 0 || killed) throw Error(adapter.failureMessage || `${provider} generation failed. Check its automatic CLI and authentication setup.`);
+     resolve(validateResult(adapter.result(Buffer.concat(chunks).toString('utf8')), kinds, adapter.showBlockerReason ?? true));
     } catch (error) {
      reject(error.code === 'ENOENT' ? Error('Agent did not produce its result file.') : error);
     }

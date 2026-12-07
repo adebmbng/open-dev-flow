@@ -27,11 +27,16 @@ process.on('uncaughtException', error => {
 const flag = name => args[args.indexOf(name) + 1];
 const json = value => console.log(JSON.stringify(value));
 if (args.includes('--help')) {
+ const missing = fs.existsSync(marker('missing-claude-flag')) ? fs.readFileSync(marker('missing-claude-flag'), 'utf8') : '';
+ if (provider === 'claude') {
+  assert.equal(fs.realpathSync(process.env.HOME), process.cwd());
+  for (const key of ['ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN']) assert.equal(process.env[key], undefined);
+ }
  console.log(fs.existsSync(marker('incompatible-' + provider)) ? 'unsupported' : {
   codex: '--ask-for-approval --ignore-user-config --ignore-rules --ephemeral --output-schema --output-last-message --sandbox --json --disable',
-  claude: '--bare --tools --disallowedTools --strict-mcp-config --mcp-config --permission-mode --json-schema --output-format --no-session-persistence',
+  claude: '--bare --safe-mode --print --tools --disallowedTools --strict-mcp-config --mcp-config --permission-mode --json-schema --output-format --no-session-persistence --settings --permission-prompts',
   opencode: '--format --model --agent'
- }[provider]);
+ }[provider].split(' ').filter(option => provider !== 'claude' || option !== missing).join(' '));
  process.exit();
 }
 if (args[0] === 'features') {
@@ -48,10 +53,15 @@ if (args[0] === 'debug') {
  process.exit();
 }
 assert(!args.some(arg => /dangerously|bypassPermissions|approve-for-me|full-access/.test(arg)));
-assert.equal(fs.realpathSync(process.env.HOME), process.cwd());
+const local = provider === 'claude' && args.includes('--safe-mode');
+assert.equal(process.env.TMPDIR, process.env.USERPROFILE);
+assert.equal(fs.realpathSync(process.env.TMPDIR), process.cwd());
+assert.equal(process.env.HOME, local ? marker('account-home') : process.env.TMPDIR);
+assert.equal(process.env.CLAUDE_CONFIG_DIR, local && fs.existsSync(marker('custom-config')) ? marker('custom-config') : undefined);
 assert.equal(process.env.SYNTHETIC_UNRELATED_SECRET, undefined);
+assert.equal(process.env.CLAUDE_CODE_OAUTH_TOKEN, undefined);
 assert.equal(process.env.OPENAI_API_KEY, provider === 'claude' ? undefined : 'synthetic-openai-key');
-assert.equal(process.env.ANTHROPIC_API_KEY, provider === 'claude' ? 'synthetic-anthropic-key' : undefined);
+assert.equal(process.env.ANTHROPIC_API_KEY, provider === 'claude' && !local ? 'synthetic-anthropic-key' : undefined);
 const prompt = fs.readFileSync(0, 'utf8');
 const context = JSON.parse(prompt.split('\\n').at(-1));
 assert.equal(context.checkout, undefined);
@@ -79,11 +89,28 @@ function finish() {
   if (context.title !== 'fixture-missing') fs.writeFileSync(flag('--output-last-message'), JSON.stringify(result));
   json({type:context.title === 'fixture-no-completion' ? 'turn.started' : 'turn.completed'});
  } else if (provider === 'claude') {
+  assert(args.includes('--print') && args.includes('--strict-mcp-config') && args.includes('--no-session-persistence'));
+  assert.equal(args.includes('--bare'), !local);
+  assert.equal(flag('--output-format'), 'json');
+  assert.deepEqual(JSON.parse(flag('--json-schema')).properties.artifacts.required, kinds);
   assert.equal(flag('--permission-mode'), 'dontAsk');
   assert.equal(flag('--tools'), '');
   assert.equal(flag('--disallowedTools'), '*');
-  assert(args.includes('--bare') && args.includes('--strict-mcp-config') && args.includes('--no-session-persistence'));
   assert.deepEqual(JSON.parse(fs.readFileSync(flag('--mcp-config'))), {mcpServers:{}});
+  if (local) {
+   assert.equal(flag('--permission-prompts'), 'none');
+   assert.deepEqual(JSON.parse(flag('--settings')), {disableAllHooks:true, disableClaudeAiConnectors:true});
+   // macOS can inject a text encoding variable when launching the fixture.
+   assert.deepEqual(Object.keys(process.env).filter(key => key !== '__CF_USER_TEXT_ENCODING').sort(), [
+    'PATH','HOME','USERPROFILE','TMPDIR','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_CACHE_HOME','XDG_STATE_HOME',
+    ...(process.env.CLAUDE_CONFIG_DIR ? ['CLAUDE_CONFIG_DIR'] : [])
+   ].sort());
+   if (context.title.startsWith('fixture-auth-')) {
+    console.error('synthetic-secret-stderr');
+    json({type:'result', subtype:'error', is_error:true, result:'synthetic-secret-result'});
+    process.exit(context.title.endsWith('-exit') ? 1 : 0);
+   }
+  }
   json({type:'result', subtype:'success', is_error:false, structured_output:result});
  } else {
   assert.equal(process.env.OPENCODE_PURE, 'true');
@@ -118,12 +145,13 @@ const childScript=`
  });
 `;
 let child, token;
-async function startServer(){
+async function startServer(overrides={}){
  child=spawn(process.execPath,['-e',childScript],{cwd:root,env:{
-  PATH:bin+path.delimiter+process.env.PATH, HOST:'127.0.0.1',
+  PATH:bin, HOST:'127.0.0.1', HOME:path.join(dir,'account-home'),
   WORKFLOW_DATA_DIR:dir, TMPDIR:dir, OPEN_DEV_FLOW_OPENCODE_MODEL:'openai/fixture-model',
   SYNTHETIC_UNRELATED_SECRET:'synthetic-subprocess-isolation-marker',
-  OPENAI_API_KEY:'synthetic-openai-key', ANTHROPIC_API_KEY:'synthetic-anthropic-key'
+  OPENAI_API_KEY:'synthetic-openai-key', ANTHROPIC_API_KEY:'synthetic-anthropic-key',
+  CLAUDE_CODE_OAUTH_TOKEN:'synthetic-oauth-token', ...overrides
  },stdio:['ignore','ignore','inherit','ipc']});
  token=(await request('/api/bootstrap')).token;
 }
@@ -178,7 +206,7 @@ async function waitFor(url,status){
  assert.fail('Expected '+status+', got '+JSON.stringify(await state(url))+(fs.existsSync(errors)?'\n'+fs.readFileSync(errors,'utf8'):''));
 }
 
-before(startServer);
+before(()=>startServer());
 after(async()=>{await stopServer();fs.rmSync(dir,{recursive:true,force:true});});
 
 test('default off, provider must be explicit, and manual completion does not launch the queue',async()=>{
@@ -328,4 +356,62 @@ test('pause cancels without storing output; restart retains the cursor and requi
  await startServer();
  assert.equal((await state(url)).status,'completed');
  assert.deepEqual((await request(url)).artifacts.map(a=>a.version),[1,1,1]);
+});
+
+test('Claude local sign-in drafts both stages without an API key',async()=>{
+ await stopServer();
+ await startServer({OPEN_DEV_FLOW_CLAUDE_AUTH:'local', ANTHROPIC_API_KEY:undefined});
+ const url=await initiative({title:'fixture-local'});
+ await control(url,'start','claude');
+ await waitFor(url,'completed');
+ const record=await request(url);
+ assert.deepEqual(record.stages.map(s=>s.status),['completed','completed']);
+ assert.deepEqual(record.artifacts.map(a=>a.kind),['discovery','plan','test-data']);
+});
+
+test('Claude local pauses without leaking CLI output or falling back to a configured API key',async()=>{
+ await stopServer();
+ const config=path.join(dir,'custom-config');
+ fs.mkdirSync(config);
+ await startServer({OPEN_DEV_FLOW_CLAUDE_AUTH:'local', CLAUDE_CONFIG_DIR:config});
+ for (const [name, reason] of [
+  ['auth-exit',/Check the CLI setup and existing sign-in/],
+  ['auth-result',/Check the CLI setup and existing sign-in/],
+  ['blocked',/Review the stage inputs/],
+  ['invalid',/invalid or empty artifact content/]
+ ]){
+  const title='fixture-'+name;
+  const url=await initiative({title});
+  const before=launches().length;
+  await control(url,'start','claude');
+  const paused=await waitFor(url,'paused');
+  assert.match(paused.reason,reason);
+  assert.doesNotMatch(paused.reason,/synthetic-secret|missing synthetic requirements/);
+  assert.equal(paused.stage,'discovery');
+  const record=await request(url);
+  assert.deepEqual(record.artifacts,[]);
+  assert.deepEqual(record.stages,[]);
+  assert.deepEqual(launches().slice(before),[{provider:'claude',stage:'discovery',title}]);
+ }
+ for (const flag of ['--safe-mode','--permission-prompts','--settings','--strict-mcp-config']){
+  fs.writeFileSync(path.join(dir,'missing-claude-flag'),flag);
+  const title='fixture-missing-'+flag;
+  const url=await initiative({title});
+  await control(url,'start','claude');
+  assert.match((await waitFor(url,'paused')).reason,/safe automatic mode.*Update Claude Code/);
+  assert.deepEqual((await request(url)).artifacts,[]);
+  assert(!launches().some(a=>a.title===title));
+ }
+});
+
+test('Claude defaults to the API key path and offers local opt-in or manual work when the key is missing',async()=>{
+ await stopServer();
+ await startServer({ANTHROPIC_API_KEY:undefined});
+ const title='fixture-no-key';
+ const url=await initiative({title});
+ await control(url,'start','claude');
+ assert.match((await waitFor(url,'paused')).reason,/ANTHROPIC_API_KEY.*OPEN_DEV_FLOW_CLAUDE_AUTH=local.*manually/);
+ assert(!launches().some(a=>a.title===title));
+ assert.deepEqual((await request(url)).artifacts,[]);
+ assert(!fs.existsSync(path.join(dir,'fixture-errors')));
 });
