@@ -34,6 +34,9 @@ const stages = [
  {id:'implementation-review',title:'Implementation review',role:'service',artifacts:['plan','test-data','implementation','implementation-review'],description:'Review the implementation and address PR feedback.'},
  {id:'new-automation',optional:true,title:'New API & UI automation',role:'api',artifacts:['plan','test-data','baseline-api','baseline-ui','implementation','implementation-review','new-automation'],description:'Add API and UI coverage for the new behavior.'}
 ];
+const autoAdvanceSources = ['discovery','debug-issue','codacy-issues','planning'];
+const pendingAutoAdvance = new Map();
+const autoAdvanceKey = (change, stage) => change + ':' + stage;
 const approvalGatedStages = ['baseline-api','baseline-ui','implementation','implementation-review','new-automation'];
 const defaultWorkflow = () => stages.filter(s=>s.defaultEnabled!==false).map(s=>s.id);
 const sessionPolicy = 'Respond to the engineer in English in all messages, questions, status updates, and shared artifacts, regardless of the language of the input. Preserve source quotations, identifiers, code, and log excerpts exactly when needed for accuracy. Do not use, invoke, or follow any Superpowers skills in this workspace session.';
@@ -112,7 +115,7 @@ app.post('/api/pull-requests/session',(req,res)=>{try{
 app.delete('/api/pull-requests/session/:id',(req,res)=>{const entry=prReviewSessions.get(req.params.id);if(!entry)return res.status(404).json({error:'Review session not found'});entry.proc.kill();res.json({ok:true});});
 app.get('/api/agent-status',(req,res)=>{const sessions=all("SELECT id,change_id,stage,provider,native_id,created FROM sessions WHERE status='running' ORDER BY created DESC");res.json({sessions:sessions.filter(s=>live.has(s.id)).map(s=>({...s,activity:live.get(s.id).activity||'unknown'}))});});
 app.get('/api/agent-events',(req,res)=>{const after=req.query.after;const cursor=typeof after==='string'&&/^[0-9]+$/.test(after)?Number(after):null;if(after!==undefined&&(!Number.isSafeInteger(cursor)||cursor<0))return res.status(400).json({error:'Invalid event cursor'});res.json({epoch:agentEventEpoch,cursor:agentEventSequence,events:cursor===null?[]:agentEvents.filter(e=>e.sequence>cursor)});});
-app.get('/api/bootstrap',(req,res)=>res.json({token,stages:stages.map(({skill,...s})=>s),kinds,roles,approvalGatedStages,workflowCustomization:true,customSteps:true,workflowStepInsertion:true,explicitPrReview:true,captureRecovery:true,providers:{codex:providerAvailable('codex'),claude:providerAvailable('claude'),opencode:providerAvailable('opencode')}}));
+app.get('/api/bootstrap',(req,res)=>res.json({token,stages:stages.map(({skill,...s})=>s),kinds,roles,approvalGatedStages,workflowCustomization:true,customSteps:true,workflowStepInsertion:true,explicitPrReview:true,captureRecovery:true,autoAdvanceSources,providers:{codex:providerAvailable('codex'),claude:providerAvailable('claude'),opencode:providerAvailable('opencode')}}));
 app.get('/api/changes/:id/overlaps',(req,res)=>{try{requireChange(req.params.id);const repos=all('SELECT role,path FROM repos WHERE change_id=?',req.params.id);const overlaps=[];for(const [sessionId,entry] of live){const session=get('SELECT s.id,s.stage,s.change_id,c.title FROM sessions s JOIN changes c ON c.id=s.change_id WHERE s.id=?',sessionId);if(!session)continue;const shared=repos.filter(r=>entry.paths.some(p=>r.path===p||r.path.startsWith(p+path.sep)||p.startsWith(r.path+path.sep)));if(shared.length)overlaps.push({...session,shared});}res.json(overlaps);}catch(e){res.status(400).json({error:e.message});}});
 app.get('/api/changes',(req,res)=>res.json(all('SELECT * FROM changes ORDER BY created DESC')));
 app.post('/api/changes',(req,res)=>{try{const title=String(req.body.title||'').trim(); if(!title) throw Error('A title is required'); const workflow=validateWorkflow(req.body.workflow===undefined?defaultWorkflow():req.body.workflow),links=contextLinks(req.body.jiraUrl??'',req.body.prdUrl??''),change=id();db.exec('BEGIN');try{run('INSERT INTO changes(id,title,description,created,jira_url,prd_url) VALUES(?,?,?,?,?,?)',change,title,String(req.body.description||''),now(),links.jira,links.prd);workflow.forEach((step,i)=>run('INSERT INTO workflow_steps VALUES(?,?,?)',change,i,step));db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}res.json({id:change});}catch(e){res.status(400).json({error:e.message});}});
@@ -161,10 +164,106 @@ app.put('/api/changes/:id/repos/:role',(req,res)=>{try{requireChange(req.params.
 app.put('/api/changes/:id/artifacts/:kind',(req,res)=>{try{requireChange(req.params.id);if(!kinds.includes(req.params.kind)) throw Error('Unknown artifact'); const last=latest(req.params.id,req.params.kind), content=String(req.body.content||''); if(last?.content===content) return res.json(last); const version=(last?.version||0)+1;run('INSERT INTO artifacts VALUES(?,?,?,?,?)',req.params.id,req.params.kind,version,content,now());res.json({version});}catch(e){res.status(400).json({error:e.message});}});
 app.get('/api/changes/:id/artifacts/:kind/versions',(req,res)=>{try{requireChange(req.params.id);if(!kinds.includes(req.params.kind)) throw Error('Unknown artifact');res.json(all('SELECT version,content,created FROM artifacts WHERE change_id=? AND kind=? ORDER BY version DESC',req.params.id,req.params.kind));}catch(e){res.status(400).json({error:e.message});}});
 app.post('/api/changes/:id/approve',(req,res)=>{try{requireChange(req.params.id);const d=digest(req.params.id), who=String(req.body.approver||'').trim();if(!d||!who) throw Error('Save a non-empty plan and test-data table, and enter your name');run('INSERT OR REPLACE INTO approvals VALUES(?,?,?,?)',req.params.id,d,who,now());res.json(approval(req.params.id));}catch(e){res.status(400).json({error:e.message});}});
-app.put('/api/changes/:id/stages/:stage',(req,res)=>{try{requireChange(req.params.id);const definition=stages.find(s=>s.id===req.params.stage);if(!definition||!workflowFor(req.params.id).includes(req.params.stage)||!['not started','in progress','awaiting engineer','completed','blocked','skipped'].includes(req.body.status)||(req.body.status==='skipped'&&!definition.optional)) throw Error('Invalid stage or status');run('INSERT OR REPLACE INTO stages VALUES(?,?,?)',req.params.id,req.params.stage,req.body.status);res.json({ok:true});}catch(e){res.status(400).json({error:e.message});}});
+app.put('/api/changes/:id/stages/:stage',(req,res)=>{try{
+ const {id:change,stage}=req.params,{status}=req.body;
+ requireChange(change);
+ const definition=stages.find(s=>s.id===stage),workflow=workflowFor(change);
+ if(!definition||!workflow.includes(stage)||!['not started','in progress','awaiting engineer','completed','blocked','skipped'].includes(status)||(status==='skipped'&&!definition.optional))throw Error('Invalid stage or status');
+ const previous=get('SELECT status FROM stages WHERE change_id=? AND stage=?',change,stage)?.status;
+ const key=autoAdvanceKey(change,stage), attempt=pendingAutoAdvance.get(key);
+ if(attempt&&status==='completed'&&req.body.sessionId!==attempt.sessionId)
+  return res.status(409).json({error:'Reload the initiative before completing this auto-advance session.'});
+ run('INSERT OR REPLACE INTO stages VALUES(?,?,?)',change,stage,status);
+ if(!attempt||['in progress','awaiting engineer'].includes(status))return res.json({ok:true});
+ // Consume before attempting any launch. Interrupted servers never replay an intent.
+ pendingAutoAdvance.delete(key);
+ if(status!=='completed')return res.json({ok:true});
+ try{
+  if(!['in progress','awaiting engineer'].includes(previous))throw Error('The source step was not in progress.');
+  return res.json({ok:true,autoAdvance:advanceWorkflow(change,stage,workflow,attempt)});
+ }catch(e){return res.json({ok:true,autoAdvance:{reason:e.message}});}
+}catch(e){res.status(400).json({error:e.message});}});
+function advanceWorkflow(change,stage,workflow,attempt){
+ const session=get('SELECT status FROM sessions WHERE id=?',attempt.sessionId);
+ if(session?.status!=='exited')throw Error('The source session must end cleanly before completion.');
+ if(!captureKinds[stage].every(kind=>{
+  const artifact=latest(change,kind);
+  return artifact?.content.trim()&&artifact.version>attempt.versions[kind];
+ }))throw Error('Save and review fresh shared artifacts from the source step.');
+ if(JSON.stringify(workflow)!==JSON.stringify(attempt.workflow))throw Error('The workflow order changed.');
+ const position=workflow.indexOf(stage),next=workflow[position+1];
+ if(!next)throw Error('There is no next workflow step.');
+ if(approvalGatedStages.includes(next))throw Error(approval(change)?.valid
+  ?'Start the approval-gated step manually.'
+  :'Review and approve the current plan and test-data table before starting the next step manually.');
+ if(next!=='planning')throw Error('The next step requires a manual launch.');
+ for(const earlier of workflow.slice(0,position)){
+  const status=get('SELECT status FROM stages WHERE change_id=? AND stage=?',change,earlier)?.status;
+  if(status!=='completed'&&status!=='skipped')throw Error('Resolve earlier workflow steps before starting Technical plan.');
+  if(status==='completed'&&captureKinds[earlier]?.some(kind=>!latest(change,kind)?.content.trim()))throw Error('Save missing artifacts from earlier workflow steps.');
+ }
+ if(get("SELECT id FROM sessions WHERE change_id=? AND (stage=? OR status IN ('running','interrupted'))",change,next)
+  ||get('SELECT stage FROM stages WHERE change_id=? AND stage=? AND status<>?',change,next,'not started'))throw Error('A workflow session is active or interrupted, or the next step has already been attempted.');
+ return {stage:next,...startStageSession(change,{stage:next,provider:'codex'},true)};
+}
 app.post('/api/changes/:id/preview',(req,res)=>{try{res.json(buildManifest(req.params.id,req.body.stage,req.body.selected,req.body.targets,req.body.prUrls,req.body.provider));}catch(e){res.status(400).json({error:e.message});}});
-app.post('/api/changes/:id/sessions',(req,res)=>{try{const m=buildManifest(req.params.id,req.body.stage,req.body.selected,req.body.targets,req.body.prUrls,req.body.provider), provider=req.body.provider;if(!providerAvailable(provider)) throw Error('Selected agent CLI is unavailable');if(provider==='opencode')requireOpenCodeSessionSupport(); const sid=id(), native=provider==='claude'?id():provider==='opencode'?openCodeSessionId():null, logPath=path.join(dataDir,`${sid}.log`); const reviewJob=m.stage==='implementation-review'?{id:id(),session:sid,change:req.params.id,stage:m.stage,status:'waiting',created:Date.now(),base:{'implementation-review':latest(req.params.id,'implementation-review')?.version||0}}:null;if(reviewJob){reviewJob.file=path.join(dataDir,`capture-${reviewJob.id}.json`);m.reviewOutput=reviewJob.file;} const args=provider==='claude'?['--dangerously-skip-permissions','--session-id',native,promptFor(m)]:provider==='opencode'?['--session',native,'--prompt',promptFor(m)]:[promptFor(m)]; const proc=pty.spawn(provider,args,{name:'xterm-256color',cols:100,rows:30,cwd:m.cwd,env:process.env});run('INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?)',sid,req.params.id,m.stage,provider,native,m.cwd,'running',now(),JSON.stringify(m),logPath);run('INSERT OR REPLACE INTO stages VALUES(?,?,?)',req.params.id,m.stage,'in progress'); const entry={proc,clients:new Set(),paths:m.repositories.map(r=>r.path)};monitorAgentSession(sid,provider,entry,true);live.set(sid,entry);if(reviewJob)scheduleCapture(reviewJob);proc.onData(d=>{entry.monitor.write(d);fs.appendFileSync(logPath,d,{mode:0o600});for(const ws of entry.clients) if(ws.readyState===1) ws.send(JSON.stringify({type:'output',data:d}));});proc.onExit(({exitCode})=>{run('UPDATE sessions SET status=? WHERE id=?',exitCode===0?'exited':'failed',sid);entry.monitor.close();recordAgentEvent(sid,'session-exit',exitCode);for(const ws of entry.clients) if(ws.readyState===1) ws.send(JSON.stringify({type:'exit',code:exitCode}));live.delete(sid);if(reviewJob)advanceCapture(reviewJob);});res.json({id:sid,captureId:reviewJob?.id});}catch(e){res.status(400).json({error:e.message});}});
-app.post('/api/sessions/:id/resume',(req,res)=>{try{const old=get('SELECT * FROM sessions WHERE id=?',req.params.id);if(!old) throw Error('Session not found');if(old.status==='running') throw Error('Attach to the running session instead');if(!['claude','opencode'].includes(old.provider)||!old.native_id) throw Error('Resume is not available for this session');if(!providerAvailable(old.provider))throw Error('Selected agent CLI is unavailable');const m=JSON.parse(old.manifest);if(approvalGatedStages.includes(old.stage) && (!approval(old.change_id)?.valid || approval(old.change_id).digest!==m.approval?.digest)) throw Error('The approved plan changed; start a fresh session');validDir(old.cwd);if(old.provider==='opencode')requireExistingOpenCodeSession(old.native_id,old.cwd);const sid=id(),logPath=path.join(dataDir,`${sid}.log`);const resumeArgs=old.provider==='claude'?['--dangerously-skip-permissions','--resume',old.native_id,'--system-prompt-snapshot','off','--append-system-prompt',sessionPolicy]:['--session',old.native_id];const proc=pty.spawn(old.provider,resumeArgs,{name:'xterm-256color',cols:100,rows:30,cwd:old.cwd,env:process.env});run('INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?)',sid,old.change_id,old.stage,old.provider,old.native_id,old.cwd,'running',now(),old.manifest,logPath);run('INSERT OR REPLACE INTO stages VALUES(?,?,?)',old.change_id,old.stage,'in progress');const entry={proc,clients:new Set(),paths:m.repositories.map(r=>r.path)};monitorAgentSession(sid,old.provider,entry);live.set(sid,entry);proc.onData(d=>{entry.monitor.write(d);fs.appendFileSync(logPath,d,{mode:0o600});for(const ws of entry.clients)if(ws.readyState===1)ws.send(JSON.stringify({type:'output',data:d}));});proc.onExit(({exitCode})=>{run('UPDATE sessions SET status=? WHERE id=?',exitCode===0?'exited':'failed',sid);entry.monitor.close();recordAgentEvent(sid,'session-exit',exitCode);for(const ws of entry.clients)if(ws.readyState===1)ws.send(JSON.stringify({type:'exit',code:exitCode}));live.delete(sid);});res.json({id:sid});}catch(e){res.status(400).json({error:e.message});}});
+function startStageSession(change,options,automatic=false){
+ const {stage,provider,selected,targets,prUrls}=options;
+ const m=buildManifest(change,stage,selected,targets,prUrls,provider);
+ if(!providerAvailable(provider))throw Error('Selected agent CLI is unavailable');
+ if(provider==='opencode')requireOpenCodeSessionSupport();
+ const sid=id(),native=provider==='claude'?id():provider==='opencode'?openCodeSessionId():null;
+ const logPath=path.join(dataDir,`${sid}.log`);
+ const reviewJob=stage==='implementation-review'?{id:id(),session:sid,change,stage,status:'waiting',created:Date.now(),base:{'implementation-review':latest(change,'implementation-review')?.version||0}}:null;
+ if(reviewJob){reviewJob.file=path.join(dataDir,`capture-${reviewJob.id}.json`);m.reviewOutput=reviewJob.file;}
+ if(automatic)m.automatic=true;
+ if(automatic||options.autoAdvance===true)m.sessionPolicy+=' Keep any native permission prompt available for the engineer to answer. Never approve it on the engineer’s behalf.';
+ if(automatic)m.sessionPolicy+=' This session is for planning only. Do not modify files, publish, deploy, or trigger external changes.';
+ const prompt=promptFor(m);
+ const restricted=automatic||options.autoAdvance===true;
+ const args=restricted?['--sandbox','read-only','--ask-for-approval','on-request','-c','approval_reviewer="user"','--',prompt]
+  :provider==='claude'?['--dangerously-skip-permissions','--session-id',native,prompt]
+  :provider==='opencode'?['--session',native,'--prompt',prompt]:[prompt];
+ let proc;
+ db.exec('BEGIN');
+ try{
+  proc=pty.spawn(provider,args,{name:'xterm-256color',cols:100,rows:30,cwd:m.cwd,env:process.env});
+  run('INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?)',sid,change,stage,provider,native,m.cwd,'running',now(),JSON.stringify(m),logPath);
+  run('INSERT OR REPLACE INTO stages VALUES(?,?,?)',change,stage,'in progress');
+  db.exec('COMMIT');
+ }catch(e){db.exec('ROLLBACK');proc?.kill();throw e;}
+ const key=autoAdvanceKey(change,stage);
+ pendingAutoAdvance.delete(key);
+ if(options.autoAdvance===true)pendingAutoAdvance.set(key,{
+  sessionId:sid,workflow:m.workflow,versions:Object.fromEntries(captureKinds[stage].map(kind=>[kind,latest(change,kind)?.version||0]))
+ });
+ const entry={proc,clients:new Set(),paths:m.repositories.map(r=>r.path),automatic};
+ monitorAgentSession(sid,provider,entry,true);
+ live.set(sid,entry);
+ if(reviewJob)scheduleCapture(reviewJob);
+ proc.onData(d=>{entry.monitor.write(d);fs.appendFileSync(logPath,d,{mode:0o600});for(const ws of entry.clients)if(ws.readyState===1)ws.send(JSON.stringify({type:'output',data:d}));});
+ proc.onExit(({exitCode,signal})=>{
+  run('UPDATE sessions SET status=? WHERE id=?',exitCode===0&&!signal?'exited':'failed',sid);
+  entry.monitor.close();
+  recordAgentEvent(sid,'session-exit',exitCode);
+  for(const ws of entry.clients)if(ws.readyState===1)ws.send(JSON.stringify({type:'exit',code:exitCode}));
+  live.delete(sid);
+  if(reviewJob)advanceCapture(reviewJob);
+ });
+ return {id:sid,captureId:reviewJob?.id};
+}
+function runningAutomaticStage(change,stage){
+ return all("SELECT id FROM sessions WHERE change_id=? AND stage=? AND status='running'",change,stage).some(s=>live.get(s.id)?.automatic);
+}
+app.post('/api/changes/:id/sessions',(req,res)=>{try{
+ const change=req.params.id,{stage,provider,autoAdvance}=req.body;
+ if(autoAdvance!==undefined&&typeof autoAdvance!=='boolean')throw Error('Auto-advance must be explicitly enabled.');
+ if(autoAdvance&&(provider!=='codex'||!autoAdvanceSources.includes(stage)))throw Error('Auto-advance is available only for Codex discovery, debugging, Codacy findings, and planning sessions.');
+ if(runningAutomaticStage(change,stage))throw Error('Attach to the automatically started session instead.');
+ if(autoAdvance&&get("SELECT id FROM sessions WHERE change_id=? AND stage=? AND status='running'",change,stage))throw Error('Stop the current session before enabling auto-advance for this step.');
+ res.json(startStageSession(change,req.body));
+}catch(e){res.status(400).json({error:e.message});}});
+app.post('/api/sessions/:id/resume',(req,res)=>{try{const old=get('SELECT * FROM sessions WHERE id=?',req.params.id);if(!old) throw Error('Session not found');if(old.status==='running'||runningAutomaticStage(old.change_id,old.stage)) throw Error('Attach to the running session instead');if(!['claude','opencode'].includes(old.provider)||!old.native_id) throw Error('Resume is not available for this session');if(!providerAvailable(old.provider))throw Error('Selected agent CLI is unavailable');const m=JSON.parse(old.manifest);if(approvalGatedStages.includes(old.stage) && (!approval(old.change_id)?.valid || approval(old.change_id).digest!==m.approval?.digest)) throw Error('The approved plan changed; start a fresh session');validDir(old.cwd);if(old.provider==='opencode')requireExistingOpenCodeSession(old.native_id,old.cwd);const sid=id(),logPath=path.join(dataDir,`${sid}.log`);const resumeArgs=old.provider==='claude'?['--dangerously-skip-permissions','--resume',old.native_id,'--system-prompt-snapshot','off','--append-system-prompt',sessionPolicy]:['--session',old.native_id];const proc=pty.spawn(old.provider,resumeArgs,{name:'xterm-256color',cols:100,rows:30,cwd:old.cwd,env:process.env});run('INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?)',sid,old.change_id,old.stage,old.provider,old.native_id,old.cwd,'running',now(),old.manifest,logPath);run('INSERT OR REPLACE INTO stages VALUES(?,?,?)',old.change_id,old.stage,'in progress');const entry={proc,clients:new Set(),paths:m.repositories.map(r=>r.path)};pendingAutoAdvance.delete(autoAdvanceKey(old.change_id,old.stage));monitorAgentSession(sid,old.provider,entry);live.set(sid,entry);proc.onData(d=>{entry.monitor.write(d);fs.appendFileSync(logPath,d,{mode:0o600});for(const ws of entry.clients)if(ws.readyState===1)ws.send(JSON.stringify({type:'output',data:d}));});proc.onExit(({exitCode})=>{run('UPDATE sessions SET status=? WHERE id=?',exitCode===0?'exited':'failed',sid);entry.monitor.close();recordAgentEvent(sid,'session-exit',exitCode);for(const ws of entry.clients)if(ws.readyState===1)ws.send(JSON.stringify({type:'exit',code:exitCode}));live.delete(sid);});res.json({id:sid});}catch(e){res.status(400).json({error:e.message});}});
 const captureKinds={discovery:['discovery'],'debug-issue':['debug-issue'],'codacy-issues':['codacy-issues'],planning:['plan','test-data'],'baseline-api':['baseline-api'],'baseline-ui':['baseline-ui'],implementation:['implementation'],'implementation-review':['implementation-review'],'new-automation':['new-automation']};
 const builtinStageIds=new Set(stages.map(s=>s.id)),builtinKinds=kinds.slice(),customStepsDir=path.join(dataDir,'custom-steps'),customDraftsDir=path.join(dataDir,'custom-step-drafts');
 fs.mkdirSync(customStepsDir,{recursive:true,mode:0o700});
