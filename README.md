@@ -91,15 +91,17 @@ A successful automatic run advances through supported steps in the initiative's 
 
 Review and explicitly approve the saved plan and test-data table before an approval-gated step can continue. The approval action wakes a queue waiting for approval, including when an earlier approval became stale. Debugging, Codacy findings, baseline tests, implementation, review, new automation, and custom steps require manual work. At these steps, use the manual controls, save the required artifacts, mark the step completed, and resume the initiative. The usual optional-step skip control remains an explicit engineer decision. Automatic sessions cannot approve plans, post reviews, change checkouts, push, merge, or deploy.
 
-The CLI must be available to the workspace server. Automatic sessions use private scratch directories and separate CLI state. Provide authentication through the server environment.
+The CLI must be available to the workspace server. Automatic sessions run in private scratch directories. By default, they use separate CLI state and take API keys from the server environment.
 
 | Agent | Automatic mode |
 | --- | --- |
 | Codex | Requires the CLI's ephemeral, read-only exec mode with structured output and support for disabling its shell, plugins, and hooks. Set `CODEX_API_KEY` or `OPENAI_API_KEY`. |
-| Claude Code | Requires bare print mode with tools denied, an empty MCP configuration, structured JSON output, and session persistence disabled. Set `ANTHROPIC_API_KEY`. |
+| Claude Code | Defaults to isolated `--bare` print mode with `ANTHROPIC_API_KEY`. A trusted single-user server can opt in to the existing local Claude Code sign-in. Both modes deny tools, require an empty MCP configuration and structured JSON output, and disable session persistence. |
 | OpenCode | The adapter targets CLI **1.3.10** on macOS and Linux with a non-root server and no managed OpenCode configuration. It checks the effective deny-all configuration before running. Set `OPEN_DEV_FLOW_OPENCODE_MODEL` to an explicit `openai/…`, `anthropic/…`, or `google/…` model and provide its corresponding `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GOOGLE_GENERATIVE_AI_API_KEY`. |
 
-An incompatible CLI, failed run, missing checkout, or invalid result pauses the initiative and leaves existing artifacts intact. The focused test command is `node --test tests/auto-advance.test.js`. It drives the app's HTTP routes in memory with synthetic executables for all three agents and makes no model calls.
+To use your existing Claude Code sign-in, sign in yourself with the official Claude Code CLI and restart the server with `OPEN_DEV_FLOW_CLAUDE_AUTH=local` under the same OS account. If that login uses a custom `CLAUDE_CONFIG_DIR`, set the same absolute path in the server environment. Claude Code handles authentication with its own login state. Use this opt-in only on a trusted single-user server. Avoid shared servers and hosts subject to managed hooks or other managed customizations, which can still take effect in safe mode. [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference) · [Safe mode and managed configuration](https://code.claude.com/docs/en/debug-your-config)
+
+An incompatible CLI, failed run, missing checkout, or invalid result pauses the initiative and leaves existing artifacts intact. Local mode requires support for the safety flags and pauses on failure without trying the API key. Review the pause reason and resume or finish the step manually. The focused test command is `node --test tests/auto-advance.test.js`. It drives the app's HTTP routes in memory with synthetic executables for all three agents and makes no model calls.
 
 ## Delegate an initiative
 
