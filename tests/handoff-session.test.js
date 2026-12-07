@@ -1,0 +1,14 @@
+'use strict';
+const {test,after}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const os=require('node:os');const path=require('node:path');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'handoff-session-'));process.env.WORKFLOW_DATA_DIR=dir;process.env.HANDOFF_FIXTURE_DIR=dir;const bin=path.join(dir,'bin');fs.mkdirSync(bin);
+fs.writeFileSync(path.join(bin,'opencode'),`#!/usr/bin/env node
+const fs=require('fs'),path=require('path'),a=process.argv.slice(2),f=path.join(process.env.HANDOFF_FIXTURE_DIR,'imported');
+if(a[0]==='session'&&a[1]==='export') console.log(JSON.stringify({info:{id:a[2]},messages:[{type:'user',content:'hello'}]}));
+else if(a[0]==='session'&&a[1]==='import'){fs.copyFileSync(a[2],f);console.log('imported');}
+else if(a[0]==='api'){if(!fs.existsSync(f))process.exit(1);console.log(JSON.stringify({data:{id:JSON.parse(fs.readFileSync(f)).info.id}}));}
+else process.exit(1);
+`,{mode:0o755});process.env.PATH=bin+path.delimiter+process.env.PATH;
+const {server,db}=require('../server');let base,token;async function request(url,method='GET',body){const r=await fetch(base+url,{method,headers:{'Content-Type':'application/json','x-workflow-token':token||''},body:body===undefined?undefined:JSON.stringify(body)});return {status:r.status,data:await r.json()};}
+test('OpenCode export and import registers the conversation against the mapped checkout',async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));base=`http://127.0.0.1:${server.address().port}`;token=(await request('/api/bootstrap')).data.token;const change=(await request('/api/changes','POST',{title:'Session transfer',workflow:['discovery']})).data.id;const native='ses_abc123';db.prepare('INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?)').run('source',change,'discovery','opencode',native,dir,'exited',new Date().toISOString(),'{}',path.join(dir,'test.log'));
+ const exported=await request(`/api/changes/${change}/export`,'POST',{sessionId:'source'});assert.equal(exported.status,200,JSON.stringify(exported.data));assert.equal(exported.data.session.export.messages[0].content,'hello');const imported=await request('/api/handoffs/import','POST',{handoff:exported.data,repos:{discovery:dir}});assert.equal(imported.status,200,JSON.stringify(imported.data));const restored=(await request(`/api/changes/${imported.data.id}`)).data;assert.equal(restored.sessions[0].native_id,native);assert.equal(restored.sessions[0].cwd,fs.realpathSync(dir));assert.equal(restored.sessions[0].status,'interrupted');const duplicate=await request('/api/handoffs/import','POST',{handoff:exported.data,repos:{discovery:dir}});assert.equal(duplicate.status,400);assert.match(duplicate.data.error,/already exists/);
+});after(()=>{server.close();db.close();fs.rmSync(dir,{recursive:true,force:true})});
