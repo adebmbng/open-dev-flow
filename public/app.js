@@ -105,7 +105,7 @@ for(const action of ['start','pause','resume','disable']){
  if(button)button.onclick=safe(async()=>{
   const current=change;
   const state=await api(`/api/changes/${current.id}/automation`,{method:'POST',body:{action,provider:$('#automation-provider').value}});
-  if(change===current){change.automation=state;renderAutomation();renderWorkflowStages();}
+  if(change===current){change.automation={...state,sessionId:null};renderAutomation();renderWorkflowStages();}
  });
 }
 async function pollAutomation(){
@@ -123,6 +123,15 @@ async function pollAutomation(){
   current.automation=updated.automation;
   current.stages=updated.stages;
   current.artifacts=updated.artifacts;
+  current.sessions=updated.sessions;
+  current.approval=updated.approval;
+  if(updated.automation.status==='running' && updated.automation.sessionId && updated.automation.sessionId!==prior.sessionId){
+   stage=updated.automation.stage;
+   selected=currentStage().artifacts.slice();
+   render();
+   switchTab('handoff');
+   attach(updated.automation.sessionId);
+  }
   renderAutomation();
   renderWorkflowStages();
   $('#status').value=current.stages.find(s=>s.stage===stage)?.status||'not started';
