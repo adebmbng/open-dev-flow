@@ -96,6 +96,26 @@ printf '%s' '{"text":"The empty-list fixture covers it."}' | node "$OPEN_DEV_FLO
 
 Both steps need a running session and an **in progress** or **awaiting engineer** status. A disconnected browser leaves the session eligible while its process is still running. An inactive or unavailable target cannot receive new questions. If a session ends, the remaining participant can see its pending questions marked as ended. Resuming creates a fresh inbox. Inbox data lives in server memory, holds up to 100 questions per session, and is cleared on server restart. The inbox uses the local loopback listener and is unavailable when the server binds exclusively to a non-loopback address.
 
+### Initiative automation
+
+Automation is off for new and existing initiatives by default. In an initiative, choose **Codex**, **Claude Code**, or **OpenCode** under **Automatic agent**, then select **Start automation**. That choice applies to the initiative and is separate from the provider in the manual session controls. Use **Pause** to stop a run, **Resume** to continue from the first unfinished selected step, or **Turn off** to return to manual operation or change providers. The initiative shows the active step and why it paused.
+
+**Discovery & Q&A** and **Technical plan** support automatic drafting. Configure the checkout for each selected step and put the requirements and available evidence in the initiative description or earlier shared artifacts. The automatic agents use that context and the bundled stage guidance. They run without checkout access, shell tools, user sessions, or access to the contents of linked Jira and Confluence pages. Use the manual workflow when a stage needs source investigation, external evidence, or an engineer decision before a draft can be produced. Starting automation sends the supplied initiative context to the model used by the selected provider.
+
+A successful automatic run advances through supported steps in the initiative's order. It requires both provider-reported success and a bounded, validated result with the expected Markdown artifacts. Planning requires a plan and a test-data table. Artifacts and completion are saved together as the first versions. Existing drafts cause a pause so the engineer can review them. Resume preserves saved versions and completed steps. After a server interruption, Resume waits for any previous agent process to exit before attempting the remaining work.
+
+Review and explicitly approve the saved plan and test-data table before an approval-gated step can continue. The approval action wakes a queue waiting for approval, including when an earlier approval became stale. Debugging, Codacy findings, baseline tests, implementation, review, new automation, and custom steps require manual work. At these steps, use the manual controls, save the required artifacts, mark the step completed, and resume the initiative. The usual optional-step skip control remains an explicit engineer decision. Automatic sessions cannot approve plans, post reviews, change checkouts, push, merge, or deploy.
+
+The CLI must be available to the workspace server. Automatic sessions use private scratch directories and separate CLI state. Provide authentication through the server environment.
+
+| Agent | Automatic mode |
+| --- | --- |
+| Codex | Requires the CLI's ephemeral, read-only exec mode with structured output and support for disabling its shell, plugins, and hooks. Set `CODEX_API_KEY` or `OPENAI_API_KEY`. |
+| Claude Code | Requires bare print mode with tools denied, an empty MCP configuration, structured JSON output, and session persistence disabled. Set `ANTHROPIC_API_KEY`. |
+| OpenCode | The adapter targets CLI **1.3.10** on macOS and Linux with a non-root server and no managed OpenCode configuration. It checks the effective deny-all configuration before running. Set `OPEN_DEV_FLOW_OPENCODE_MODEL` to an explicit `openai/…`, `anthropic/…`, or `google/…` model and provide its corresponding `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GOOGLE_GENERATIVE_AI_API_KEY`. |
+
+An incompatible CLI, failed run, missing checkout, or invalid result pauses the initiative and leaves existing artifacts intact. The focused test command is `node --test tests/auto-advance.test.js`. It drives the app's HTTP routes in memory with synthetic executables for all three agents and makes no model calls.
+
 ## Delegate an initiative
 
 Use **Export handoff** to download an initiative snapshot containing its selected workflow, artifact versions, step status, references, and an optional note. You can optionally include one stopped OpenCode session using OpenCode's native JSON export. Conversation data can contain paths, code, secrets, and tool output; review what you share and use a trusted channel. Claude Code and Codex conversations are not transferred. The export is a snapshot and does not synchronize subsequent changes.
