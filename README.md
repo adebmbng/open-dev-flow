@@ -121,7 +121,7 @@ Open **Pull requests** from the workspace to watch open bfi-finance PRs assigned
 
 Create a [PostHog Cloud free project](https://posthog.com/pricing), leave billing disabled, and set `projectToken` in [public/adoption.js](public/adoption.js) to the public `phc_` project token. For an EU project, change the ingestion hostname to `eu.i.posthog.com`. Reload the workspace, launch a stage manually, and look for `stage_started` in PostHog's live events.
 
-The browser sends one event after the workspace accepts a manual stage launch. It uses a random ID stored per browser profile and workspace origin. Resumes and automatic stage launches are outside this metric. Collection starts when configured, and clearing browser storage creates a new ID.
+The browser sends one event after the workspace accepts a manual initiative stage launch or starts a review from the Pull Requests page. Both use `stage_started`, so the dashboard counts activity from either page. To isolate standalone reviews in PostHog, filter the event by `source = pull_requests`. The browser uses a random ID stored per browser profile and workspace origin. Resumes and automatic stage launches are outside this metric. Collection starts when configured, and clearing browser storage creates a new ID.
 
 Save a PostHog SQL insight for weekly adoption. This groups browsers by their first observed week in the project's retained event history and counts subsequent active weeks as returning.
 
