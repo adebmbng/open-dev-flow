@@ -2,7 +2,7 @@
 
 (() => {
   // Use the public project token from PostHog's project settings.
-  const projectToken = '';
+  const projectToken = 'phc_B3mYazicnLUtjYTPihTnHawfstBUmhQNcEGoAXyAxRUm';
   const ingestionUrl = 'https://us.i.posthog.com/i/v0/e/';
   const browserIdKey = 'open-dev-flow.adoption.browser-id';
 
