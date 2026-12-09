@@ -116,3 +116,34 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development and pull request guidance
 ### Pull request reviews
 
 Open **Pull requests** from the workspace to watch open bfi-finance PRs assigned to you, requesting your review, or previously reviewed by you. The list refreshes every minute while the page is visible and compares your latest submitted review commit with the current head. GitHub CLI must be authenticated. Choose an installed review agent (Claude Code, Codex, or OpenCode), then select **Review** to start an interactive session below the PR. The review requires the `auto-review-pr` and `code-review` skill files; the prerequisites page checks for them. Their instructions are included in the prompt, so slash-command registration is not required. You can review different PRs concurrently; the auto-review-pr skill can post comments and approvals. Sessions start in `~/go/src/github.com/bfi-finance` by default; set `OPEN_DEV_FLOW_REVIEW_WORKSPACE` to use another directory. The page follows the skill’s organization and ignored-repository scope.
+
+## Optional adoption tracking
+
+Create a [PostHog Cloud free project](https://posthog.com/pricing), leave billing disabled, and set `projectToken` in [public/adoption.js](public/adoption.js) to the public `phc_` project token. For an EU project, change the ingestion hostname to `eu.i.posthog.com`. Reload the workspace, launch a stage manually, and look for `stage_started` in PostHog's live events.
+
+The browser sends one event after the workspace accepts a manual stage launch. It uses a random ID stored per browser profile and workspace origin. Resumes and automatic stage launches are outside this metric. Collection starts when configured, and clearing browser storage creates a new ID.
+
+Save a PostHog SQL insight for weekly adoption. This groups browsers by their first observed week in the project's retained event history and counts subsequent active weeks as returning.
+
+```sql
+SELECT
+    week,
+    count() AS active_browsers,
+    countIf(week = first_week) AS first_time_browsers,
+    countIf(week > first_week) AS returning_browsers
+FROM (
+    SELECT
+        distinct_id,
+        week,
+        min(week) OVER (PARTITION BY distinct_id) AS first_week
+    FROM (
+        SELECT DISTINCT distinct_id, toMonday(timestamp) AS week
+        FROM events
+        WHERE event = 'stage_started'
+    )
+)
+GROUP BY week
+ORDER BY week
+```
+
+For repeat adoption, add a [Retention insight](https://posthog.com/docs/product-analytics/retention) with `stage_started` as both the first-time start event and the return event. Select weekly intervals and read the Week 1 column for cohorts with a full follow-up week.
