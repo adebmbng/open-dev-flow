@@ -6,7 +6,7 @@
   const ingestionUrl = 'https://us.i.posthog.com/i/v0/e/';
   const browserIdKey = 'open-dev-flow.adoption.browser-id';
 
-  window.trackStageStarted = async () => {
+  window.trackStageStarted = async (source = 'initiative') => {
     if (!projectToken.startsWith('phc_')) return;
 
     try {
@@ -30,6 +30,7 @@
           event: 'stage_started',
           properties: {
             distinct_id: browserId,
+            source,
             $process_person_profile: false,
             $geoip_disable: true,
           },
