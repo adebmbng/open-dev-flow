@@ -83,6 +83,7 @@ test('filters review queues, search, and live session changes', async () => {
  const root=path.join(__dirname,'..');
  const dom=new JSDOM(fs.readFileSync(path.join(root,'public/pull-requests.html'),'utf8'),{url:'http://localhost/pull-requests.html',runScripts:'outside-only'});
  const w=dom.window, sockets=[];
+ w.scrollTo=()=>{};
  const items=[
   {title:'First change',review:null,newCommits:null},
   {title:'Updated change',review:{state:'APPROVED'},newCommits:true},
@@ -100,14 +101,22 @@ test('filters review queues, search, and live session changes', async () => {
  const select=filter=>w.document.querySelector(`[data-filter="${filter}"]`).click();
  try {
   await wait(()=>w.document.querySelectorAll('.pr-card').length===4);
-  select('needs-review');assert.deepEqual(visible(),['First change','Updated change']);
+  assert.deepEqual(visible(),['First change','Updated change']);
   select('reviewed');assert.deepEqual(visible(),['Already reviewed']);
   select('draft');assert.deepEqual(visible(),['Draft change']);
   select('all');const search=w.document.querySelector('#pr-search');search.value='#2';search.dispatchEvent(new w.Event('input'));assert.deepEqual(visible(),['Updated change']);
   search.value='missing';search.dispatchEvent(new w.Event('input'));assert.match(w.document.querySelector('#filter-status').textContent,/No pull requests/);
   search.value='';search.dispatchEvent(new w.Event('input'));select('needs-review');
   w.document.querySelector('.review-button').click();await wait(()=>sockets.length===1);
-  assert.deepEqual(visible(),['Updated change']);select('in-progress');assert.deepEqual(visible(),['First change']);
+  assert.deepEqual(visible(),['Updated change']);
+  assert.equal(w.document.querySelector('.review-panel').closest('.pr-detail').className,'pr-detail');
+  w.document.querySelector('#back-to-queue').click();
+  assert.equal(w.document.querySelector('.review-panel').hidden,true);
+  assert.equal(w.document.querySelector('[data-filter="needs-review"]').getAttribute('aria-pressed'),'true');
+  select('in-progress');assert.deepEqual(visible(),['First change']);
+  w.document.querySelector('.pr-card:not([hidden]) .review-button').click();
+  assert.equal(w.document.querySelector('.review-panel').hidden,false);
+  assert.equal(sockets.length,1);
   sockets[0].onmessage({data:JSON.stringify({type:'exit',code:0})});assert.deepEqual(visible(),[]);
   await wait(()=>!w.document.querySelector('#refresh').disabled);
  } finally {dom.window.close();}

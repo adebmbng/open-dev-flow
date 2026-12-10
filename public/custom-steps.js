@@ -11,7 +11,7 @@ function el(tag,props={},...children){const node=document.createElement(tag);Obj
 function ensureTerminal(){
  if(term)return;
  terminalBox.hidden=false;
- term=new Terminal({cursorBlink:true,fontFamily:'Menlo, monospace',fontSize:12,theme:{background:'#142a33',foreground:'#dbe9e9'}});
+ term=new Terminal({cursorBlink:true,fontFamily:'Menlo, monospace',fontSize:12,theme:{background:'#161b22',foreground:'#d1d9e0'}});
  fit=new FitAddon.FitAddon();term.loadAddon(fit);term.open(terminalBox);fit.fit();
  term.onData(data=>{if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'input',data}))});
  window.addEventListener('resize',resize);
