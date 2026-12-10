@@ -6,8 +6,6 @@
   --paper: #fff;
   --blue: #0969da;
   --pale: #ddf4ff;
-  --success: #1a7f37;
-  --success-bg: #dafbe1;
   --orange: #7d4e00;
 }
 
@@ -39,15 +37,22 @@ button:not(.secondary):disabled { filter: none; }
   background: #24292f;
 }
 .app-header .brand { color: white; text-decoration: none; }
-.app-header .mark {
-  width: 30px;
-  height: 30px;
-  color: #24292f;
-  background: #a6d4ff;
-  font-size: 16px;
+.brand-mark { display: block; flex: none; }
+.nav-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .app-nav { display: flex; gap: 4px; flex-wrap: wrap; }
 .app-nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   padding: 8px 10px;
   border-radius: 5px;
   color: #d1d9e0;
@@ -194,11 +199,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   outline-color: var(--blue);
 }
 .app-header :focus-visible { outline-color: #a6d4ff; }
-.continue, #new-change, #empty-new, #launch, #save-artifact, .review-button {
-  background: var(--success);
-  border-color: var(--success);
-}
-.good { background: var(--success-bg); color: #116329; }
+.good { background: var(--pale); color: #0550ae; }
 .attention, .pr-flags .changed { background: #fff8c5; color: var(--orange); }
 .custom-tag, .pr-flags span { background: var(--bg); color: var(--muted); }
 .pr-flags .ready-for-review { background: var(--pale); color: #0550ae; }

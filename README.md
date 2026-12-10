@@ -1,6 +1,8 @@
-# open-dev-flow
+<h1><img src="public/brand/mark.svg" width="32" height="32" alt=""> open-dev-flow</h1>
 
-A local, engineer-led workspace for taking a software change from discovery to implementation and review. Use a fresh Claude Code, Codex, or OpenCode session for each step, with explicit shared artifacts instead of automatically carrying every conversation forward.
+**An engineer-led workspace for the full software change.**
+
+Run it locally to take an initiative from discovery through implementation and review. Use a fresh Claude Code, Codex, or OpenCode session for each step, with explicit shared artifacts instead of automatically carrying every conversation forward.
 
 ## What it does
 

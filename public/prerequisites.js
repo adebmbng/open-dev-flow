@@ -17,7 +17,7 @@ agent.addEventListener('change',check);document.querySelector('#refresh').addEve
 
 let setupToken,setupSocket,setupId;
 const setupStatus=document.querySelector('#setup-status'),setupStart=document.querySelector('#setup-start'),setupStop=document.querySelector('#setup-stop');
-const setupTerm=new Terminal({cursorBlink:true,fontFamily:'Menlo, monospace',fontSize:12,theme:{background:'#142a33',foreground:'#dbe9e9'}});
+const setupTerm=new Terminal({cursorBlink:true,fontFamily:'Menlo, monospace',fontSize:12,theme:{background:'#161b22',foreground:'#d1d9e0'}});
 const setupFit=new FitAddon.FitAddon();setupTerm.loadAddon(setupFit);setupTerm.open(document.querySelector('#setup-terminal'));setupFit.fit();
 setupTerm.onData(data=>{if(setupSocket?.readyState===WebSocket.OPEN)setupSocket.send(JSON.stringify({type:'input',data}))});
 function resizeSetup(){setupFit.fit();if(setupSocket?.readyState===WebSocket.OPEN)setupSocket.send(JSON.stringify({type:'resize',cols:setupTerm.cols,rows:setupTerm.rows}))}
