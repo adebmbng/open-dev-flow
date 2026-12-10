@@ -11,7 +11,7 @@ Run it locally to take an initiative from discovery through implementation and r
 - Explore the existing system through engineer-led Q&A, then discuss and approve a technical plan and test-data table.
 - Optionally run baseline API and UI automation, implement the change, review the PR, and add new automation.
 - Preview the artifacts, repository paths, and stage instructions passed to an agent. Review generated artifacts as Markdown, including Mermaid diagrams.
-- Use the interactive agent terminal or open a separate manual terminal in a registered checkout.
+- Use the interactive agent terminal or open a separate manual terminal in a registered checkout. Select output and use **Copy selection**, or use **Paste** to send clipboard text to the active terminal. If the browser blocks direct clipboard access, the workspace opens a text field for manual copy or paste.
 - Keep versioned artifacts, approval records, session history, and handoff snapshots locally.
 
 Agents are instructed to respond in English, including in shared artifacts; source quotations, identifiers, code, and logs can retain their original form for accuracy. The engineer starts each step explicitly. Editing an approved plan or test-data table makes the approval stale. Implementation, review, and automation require the current plan and test data to be approved. Plan approval does not grant separate permissions for agent actions.

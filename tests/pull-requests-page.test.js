@@ -25,6 +25,7 @@ test('review exit refreshes GitHub status even when a refresh is already in flig
  w.WebSocket = class { static OPEN=1; constructor(){this.readyState=1;sockets.push(this);} send(){} };
  w.Terminal = class {loadAddon(){} open(){} onData(){} write(){}};
  w.FitAddon = {FitAddon:class {fit(){}}};
+ w.eval(fs.readFileSync(path.join(root, 'public/terminal-clipboard.js'), 'utf8'));
  w.eval(fs.readFileSync(path.join(root,'public/pull-requests.js'),'utf8'));
  const wait = async predicate => {for(let i=0;i<100;i++){if(predicate())return;await new Promise(r=>setTimeout(r,10));}throw Error('Timed out');};
  try {
@@ -53,6 +54,7 @@ test('disables review for changes requested, commented, and approved statuses', 
  const w=dom.window;
  const items=['CHANGES_REQUESTED','COMMENTED','APPROVED',null].map((state,i)=>({url:`https://github.com/bfi-finance/repo/pull/${i+1}`,title:`PR ${i+1}`,repository:'bfi-finance/repo',number:i+1,author:'author',draft:false,review:state?{state}:null}));
  w.fetch=async url=>({ok:true,json:async()=>url==='/api/bootstrap'?{token:'token',providers:{claude:true,codex:true,opencode:true}}:url==='/api/pull-requests/session'?[]:{login:'me',items}});
+ w.eval(fs.readFileSync(path.join(root, 'public/terminal-clipboard.js'), 'utf8'));
  w.eval(fs.readFileSync(path.join(root,'public/pull-requests.js'),'utf8'));
  try {
   for(let i=0;i<100&&w.document.querySelectorAll('.review-button').length<4;i++)await new Promise(r=>setTimeout(r,10));
@@ -67,6 +69,7 @@ test('enables another review after new commits arrive, unless the PR is a draft'
  let newCommits=false;
  const items=()=>['CHANGES_REQUESTED','COMMENTED','APPROVED','APPROVED'].map((state,i)=>({url:`https://github.com/bfi-finance/repo/pull/${i+1}`,title:`PR ${i+1}`,repository:'bfi-finance/repo',number:i+1,author:'author',draft:i===3,review:{state},newCommits}));
  w.fetch=async url=>({ok:true,json:async()=>url==='/api/bootstrap'?{token:'token',providers:{claude:true}}:url==='/api/pull-requests/session'?[]:{login:'me',items:items()}});
+ w.eval(fs.readFileSync(path.join(root, 'public/terminal-clipboard.js'), 'utf8'));
  w.eval(fs.readFileSync(path.join(root,'public/pull-requests.js'),'utf8'));
  const wait=async predicate=>{for(let i=0;i<100;i++){if(predicate())return;await new Promise(r=>setTimeout(r,10));}throw Error('Timed out');};
  try {
@@ -95,6 +98,7 @@ test('filters review queues, search, and live session changes', async () => {
  w.WebSocket=class {static OPEN=1;constructor(){this.readyState=1;sockets.push(this);}send(){}};
  w.Terminal=class {loadAddon(){} open(){} onData(){} write(){}};
  w.FitAddon={FitAddon:class {fit(){}}};
+ w.eval(fs.readFileSync(path.join(root, 'public/terminal-clipboard.js'), 'utf8'));
  w.eval(fs.readFileSync(path.join(root,'public/pull-requests.js'),'utf8'));
  const wait=async predicate=>{for(let i=0;i<100;i++){if(predicate())return;await new Promise(r=>setTimeout(r,10));}throw Error('Timed out');};
  const visible=()=>[...w.document.querySelectorAll('.pr-card')].filter(card=>!card.hidden).map(card=>card.querySelector('h2').textContent);
@@ -130,6 +134,7 @@ test('notifies once when a PR becomes ready and marks it in the list', async () 
  const pr=()=>({url:'https://github.com/bfi-finance/repo/pull/7',title:'New work',repository:'bfi-finance/repo',number:7,author:'alice',draft,review:null});
  w.Notification=class {static permission='default';static async requestPermission(){this.permission='granted';return 'granted';}constructor(title,options){notifications.push({title,...options});}close(){}};
  w.fetch=async url=>({ok:true,json:async()=>{if(url==='/api/bootstrap')return {token:'token',providers:{claude:true}};if(url==='/api/pull-requests/session')return [];requests++;return {login:'me',items:[pr()]};}});
+ w.eval(fs.readFileSync(path.join(root, 'public/terminal-clipboard.js'), 'utf8'));
  w.eval(fs.readFileSync(path.join(root,'public/pull-requests.js'),'utf8'));
  const wait=async predicate=>{for(let i=0;i<100;i++){if(predicate())return;await new Promise(r=>setTimeout(r,10));}throw Error('Timed out');};
  try {
