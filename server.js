@@ -50,6 +50,20 @@ const latest=(change,kind)=>get('SELECT * FROM artifacts WHERE change_id=? AND k
 function implementationPrLinks(change){const text=latest(change,'implementation')?.content||'';const matches=text.matchAll(/https:\/\/github\.com\/bfi-finance\/[A-Za-z0-9_.-]+\/pull\/[1-9][0-9]*(?![A-Za-z0-9_\/-])/gi);return [...new Set([...matches].map(x=>x[0]))];}
 function digest(change){const a=latest(change,'plan'), b=latest(change,'test-data'); if(!a?.content.trim()||!b?.content.trim()) return null; return crypto.createHash('sha256').update(JSON.stringify([a.content,b.content])).digest('hex');}
 function approval(change){const a=get('SELECT * FROM approvals WHERE change_id=?',change), d=digest(change); return a?{...a,valid:!!d&&a.digest===d}:null;}
+function approvalForWorkspace(change, artifacts) {
+ const current = approval(change);
+ if (!current || current.valid) return current;
+ const kinds = ['plan', 'test-data'];
+ const approved = kinds.map(kind => get(
+  'SELECT content FROM artifacts WHERE change_id=? AND kind=? AND created<=? ORDER BY version DESC LIMIT 1',
+  change, kind, current.created
+ ));
+ if (approved.some(item => !item) ||
+  crypto.createHash('sha256').update(JSON.stringify(approved.map(item => item.content))).digest('hex') !== current.digest) return current;
+ const changedArtifacts = kinds.filter((kind, index) => artifacts.find(item => item.kind === kind)?.content !== approved[index].content);
+ return { ...current, changedArtifacts };
+}
+
 function requireChange(change){const c=get('SELECT * FROM changes WHERE id=?',change); if(!c) throw Error('Change not found'); return c;}
 function workflowFor(change){const saved=all('SELECT stage FROM workflow_steps WHERE change_id=? ORDER BY position',change);return saved.length?saved.map(x=>x.stage):defaultWorkflow();}
 function workflowArtifacts(workflow){return kinds.filter(k=>workflow.includes(k==='plan'||k==='test-data'?'planning':k));}
@@ -115,7 +129,16 @@ app.get('/api/agent-events',(req,res)=>{const after=req.query.after;const cursor
 app.get('/api/bootstrap',(req,res)=>res.json({token,stages:stages.map(({skill,...s})=>s),kinds,roles,approvalGatedStages,workflowCustomization:true,customSteps:true,workflowStepInsertion:true,explicitPrReview:true,captureRecovery:true,initiativeAutomation:true,providers:{codex:providerAvailable('codex'),claude:providerAvailable('claude'),opencode:providerAvailable('opencode')}}));
 app.get('/api/changes/:id/overlaps',(req,res)=>{try{requireChange(req.params.id);const repos=all('SELECT role,path FROM repos WHERE change_id=?',req.params.id);const overlaps=[];for(const [sessionId,entry] of live){const session=get('SELECT s.id,s.stage,s.change_id,c.title FROM sessions s JOIN changes c ON c.id=s.change_id WHERE s.id=?',sessionId);if(!session)continue;const shared=repos.filter(r=>entry.paths.some(p=>r.path===p||r.path.startsWith(p+path.sep)||p.startsWith(r.path+path.sep)));if(shared.length)overlaps.push({...session,shared});}res.json(overlaps);}catch(e){res.status(400).json({error:e.message});}});
 app.get('/api/changes',(req,res)=>res.json(all('SELECT * FROM changes ORDER BY created DESC')));
-app.post('/api/changes',(req,res)=>{try{const title=String(req.body.title||'').trim(); if(!title) throw Error('A title is required'); const workflow=validateWorkflow(req.body.workflow===undefined?defaultWorkflow():req.body.workflow),links=contextLinks(req.body.jiraUrl??'',req.body.prdUrl??''),change=id();db.exec('BEGIN');try{run('INSERT INTO changes(id,title,description,created,jira_url,prd_url) VALUES(?,?,?,?,?,?)',change,title,String(req.body.description||''),now(),links.jira,links.prd);workflow.forEach((step,i)=>run('INSERT INTO workflow_steps VALUES(?,?,?)',change,i,step));db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}res.json({id:change});}catch(e){res.status(400).json({error:e.message});}});
+app.post('/api/changes',(req,res)=>{try{const title=String(req.body.title||'').trim(); if(!title) throw Error('A title is required'); const workflow=validateWorkflow(req.body.workflow===undefined?defaultWorkflow():req.body.workflow),links=contextLinks(req.body.jiraUrl??'',req.body.prdUrl??''),change=id();
+ const input=req.body.repositories??{};
+ if(typeof input!=='object'||Array.isArray(input))throw Error('Provide checkout paths by repository role');
+ const relevant=new Set(workflow.map(id=>stages.find(stage=>stage.id===id).role));
+ if(workflow.includes('new-automation')){relevant.add('api');relevant.add('ui');}
+ const repos=Object.entries(input).map(([role,dir])=>{
+  if(!relevant.has(role))throw Error('Repository role is outside the selected workflow: '+role);
+  return [role,validDir(dir)];
+ });
+ db.exec('BEGIN');try{run('INSERT INTO changes(id,title,description,created,jira_url,prd_url) VALUES(?,?,?,?,?,?)',change,title,String(req.body.description||''),now(),links.jira,links.prd);workflow.forEach((step,i)=>run('INSERT INTO workflow_steps VALUES(?,?,?)',change,i,step));for(const [role,dir] of repos)run('INSERT INTO repos VALUES(?,?,?)',change,role,dir);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}res.json({id:change});}catch(e){res.status(400).json({error:e.message});}});
 app.post('/api/changes/:id/workflow/steps',(req,res)=>{try{
  const change=req.params.id;requireChange(change);automation.assertIdle(change);const current=workflowFor(change),{stage,position,expectedWorkflow}=req.body;
  if(!Array.isArray(expectedWorkflow)||JSON.stringify(expectedWorkflow)!==JSON.stringify(current))return res.status(409).json({error:'The workflow changed. Reload the initiative and try again.'});
@@ -156,7 +179,7 @@ app.post('/api/handoffs/import',(req,res)=>{try{
  if(p.note)run('UPDATE changes SET handoff_note=? WHERE id=?',p.note,change);
  db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');if(importedSession)e.message+=' OpenCode session was imported separately and remains in OpenCode.';throw e;}res.json({id:change,warning});
  }catch(e){res.status(400).json({error:e.message});}});
-app.get('/api/changes/:id',(req,res)=>{try{const c=requireChange(req.params.id); res.json({...c,automation:automation.status(c.id),workflow:workflowFor(c.id),suggestedReviewPrUrls:workflowFor(c.id).includes('implementation')?implementationPrLinks(c.id):[],repos:all('SELECT * FROM repos WHERE change_id=?',c.id),artifacts:kinds.map(k=>latest(c.id,k)).filter(Boolean),approval:approval(c.id),stages:all('SELECT * FROM stages WHERE change_id=?',c.id),sessions:all('SELECT * FROM sessions WHERE change_id=? ORDER BY created DESC',c.id)});}catch(e){res.status(404).json({error:e.message});}});
+app.get('/api/changes/:id',(req,res)=>{try{const c=requireChange(req.params.id); const artifacts=kinds.map(k=>latest(c.id,k)).filter(Boolean);res.json({...c,automation:automation.status(c.id),workflow:workflowFor(c.id),suggestedReviewPrUrls:workflowFor(c.id).includes('implementation')?implementationPrLinks(c.id):[],repos:all('SELECT * FROM repos WHERE change_id=?',c.id),artifacts,approval:approvalForWorkspace(c.id,artifacts),stages:all('SELECT * FROM stages WHERE change_id=?',c.id),sessions:all('SELECT * FROM sessions WHERE change_id=? ORDER BY created DESC',c.id)});}catch(e){res.status(404).json({error:e.message});}});
 app.put('/api/changes/:id/repos/:role',(req,res)=>{try{requireChange(req.params.id);if(!roles.includes(req.params.role)) throw Error('Unknown role');const p=validDir(req.body.path);run('INSERT OR REPLACE INTO repos VALUES(?,?,?)',req.params.id,req.params.role,p);res.json({path:p});}catch(e){res.status(400).json({error:e.message});}});
 app.put('/api/changes/:id/artifacts/:kind',(req,res)=>{try{requireChange(req.params.id);if(!kinds.includes(req.params.kind)) throw Error('Unknown artifact'); const last=latest(req.params.id,req.params.kind), content=String(req.body.content||''); if(last?.content===content) return res.json(last); const version=(last?.version||0)+1;run('INSERT INTO artifacts VALUES(?,?,?,?,?)',req.params.id,req.params.kind,version,content,now());res.json({version});}catch(e){res.status(400).json({error:e.message});}});
 app.get('/api/changes/:id/artifacts/:kind/versions',(req,res)=>{try{requireChange(req.params.id);if(!kinds.includes(req.params.kind)) throw Error('Unknown artifact');res.json(all('SELECT version,content,created FROM artifacts WHERE change_id=? AND kind=? ORDER BY version DESC',req.params.id,req.params.kind));}catch(e){res.status(400).json({error:e.message});}});

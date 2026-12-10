@@ -98,6 +98,7 @@ test('switching initiatives keeps history scoped to the selected step and attach
     assert.ok(w.document.querySelector('#selection input[value="plan"]'));
     w.document.querySelector('#repo-dialog').open = false;
     w.document.querySelector('#add-step').click();
+    await eventually(() => w.document.querySelector('#add-step-dialog').open);
     assert.equal(w.document.querySelector('#add-step-choice').value, 'new-automation');
     w.document.querySelector('#add-step-form').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
     await eventually(() => w.document.querySelector('[data-stage="new-automation"]'));
