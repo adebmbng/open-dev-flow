@@ -4,6 +4,8 @@
 
 Run it locally to take an initiative from discovery through implementation and review. Use a fresh Claude Code, Codex, or OpenCode session for each step, with explicit shared artifacts instead of automatically carrying every conversation forward.
 
+Enjoying open-dev-flow? [Star on GitHub](https://github.com/adebmbng/open-dev-flow).
+
 ## What it does
 
 - Create an initiative and choose and order its workflow steps.
