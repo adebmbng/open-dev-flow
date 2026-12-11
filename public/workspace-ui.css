@@ -210,3 +210,20 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 @media (max-width: 650px) {
   #changes .initiative-list-item { background: var(--paper); border-color: var(--line); }
 }
+
+.terminal-clipboard {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  color: #d1d9e0;
+  background: #24292f;
+  font-size: 12px;
+}
+.terminal-clipboard > button { padding: 4px 8px; }
+.terminal-clipboard dialog { color: var(--ink); font-size: 14px; }
+@media (pointer: coarse) {
+  .terminal-clipboard > button { min-height: 36px; }
+}
