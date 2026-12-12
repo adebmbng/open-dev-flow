@@ -46,6 +46,11 @@ test('working-to-ready emits a ready notification without ending the session',as
  let events;for(let i=0;i<100;i++){events=(await api('/api/agent-events?after='+cursor)).events;if(events.some(e=>e.sessionId===started.id&&e.type==='agent-ready'))break;await new Promise(r=>setTimeout(r,50))}
  assert.ok(events.some(e=>e.sessionId===started.id&&e.type==='agent-ready'));
  assert.ok((await api('/api/agent-status')).sessions.some(s=>s.id===started.id&&s.activity==='ready'));
- await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('session did not exit')),5000);ws.on('message',raw=>{if(JSON.parse(raw).type==='exit'){clearTimeout(timer);ws.close();resolve()}});ws.send(JSON.stringify({type:'input',data:'done\r'}))});
+ assert.deepEqual(await api('/api/sessions/'+started.id,'DELETE',undefined,token),{ok:true});
+ ws.close();
+ assert.ok(!(await api('/api/agent-status')).sessions.some(s=>s.id===started.id));
+ const saved=await api('/api/changes/'+id);
+ assert.equal(saved.sessions.find(s=>s.id===started.id).status,'closed');
+ assert.equal(saved.stages.find(s=>s.stage==='debug-issue').status,'in progress');
 });
 after(()=>{server.close();fs.rmSync(tmp,{recursive:true,force:true})});

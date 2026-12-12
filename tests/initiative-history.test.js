@@ -38,6 +38,10 @@ test('switching initiatives keeps history scoped to the selected step and attach
   w.localStorage.setItem('open-dev-flow-last-initiative', 'B');
   const workflows = { A: stages.filter(s => s.id !== 'new-automation').map(s => s.id), B: stages.map(s => s.id) };
   w.fetch = async (url, options) => {
+    if (url === '/api/sessions/session-b-impl' && options.method === 'DELETE') {
+      sessions.B[1].status = 'closed';
+      return response({ok:true});
+    }
     if (url === '/api/bootstrap') return response(boot);
     if (url === '/api/agent-status') return response({sessions:Object.entries(sessions).flatMap(([changeId,items])=>items.filter(x=>x.status==='running').map(x=>({...x,change_id:changeId,activity:x.id==='session-b'?'attention':'working'})))});
     if (String(url).startsWith('/api/agent-events')) { eventRequests++; return response(eventRequests===1?{epoch:'test',cursor:0,events:[]}:eventRequests===2?{epoch:'test',cursor:1,events:[{sequence:1,sessionId:'done',stage:'discovery',title:'Other initiative',type:'session-exit',code:0}]}:{epoch:'test',cursor:2,events:[{sequence:2,sessionId:'needs-input',stage:'discovery',title:'Other initiative',type:'agent-attention',code:null}]}); }
@@ -46,7 +50,7 @@ test('switching initiatives keeps history scoped to the selected step and attach
     if (match) {
       const [, id, rest] = match;
       if (rest === 'workflow/steps' && options?.method === 'POST') { const body = JSON.parse(options.body); workflows[id].splice(body.position, 0, body.stage); return response({ workflow: workflows[id] }); }
-      if (!rest) return response({ ...changes.find(c => c.id === id), workflow: workflows[id].slice(), stages: [], repos: [], artifacts: [], approval: null, sessions: sessions[id] });
+      if (!rest) return response({ ...changes.find(c => c.id === id), workflow: workflows[id].slice(), stages: [{stage:'planning',status:'completed'}], repos: [], artifacts: [], approval: null, sessions: sessions[id] });
       if (rest === 'overlaps') return response([]);
       if (rest === 'shell') return response(null);
       if (rest.startsWith('artifacts/')) return response([]);
@@ -74,6 +78,10 @@ test('switching initiatives keeps history scoped to the selected step and attach
     await eventually(() => w.document.querySelector('[data-change="A"]'));
     await eventually(() => w.document.querySelector('[data-overview-session="session-b"]'));
     assert.match(w.document.querySelector('[data-overview-session="session-b"]').textContent,/Needs attention/);
+    assert.match(w.document.querySelector('[data-stage="discovery"]').textContent, /Needs attention/);
+    assert.match(w.document.querySelector('[data-stage="implementation"]').textContent, /Working/);
+    assert.equal(w.document.querySelector('#workflow-progress').value, 1);
+    assert.equal(w.document.querySelector('#workflow-progress').max, 4);
     assert.equal(w.document.title, 'Initiative B · open-dev-flow');
     const search = w.document.querySelector('#initiative-search');
     const filter = w.document.querySelector('#initiative-filter');
@@ -155,5 +163,14 @@ test('switching initiatives keeps history scoped to the selected step and attach
     assert.match(sockets[2].url, /id=session-b-impl/);
     assert.equal(w.document.querySelector('#stage-title').textContent, 'Implementation PR');
     assert.equal(w.document.querySelector('#handoff').hidden, false);
+    const close = w.document.querySelector('[data-session-close="session-b-impl"]');
+    w.confirm = () => false;
+    close.click();
+    assert.equal(sessions.B[1].status, 'running');
+    w.confirm = () => true;
+    close.click();
+    await eventually(() => !w.document.querySelector('[data-session-close="session-b-impl"]'));
+    assert.match(w.document.querySelector('#history-list').textContent, /closed/);
+    assert.equal(sessions.B[0].status, 'running');
   } finally { dom.window.close(); }
 });

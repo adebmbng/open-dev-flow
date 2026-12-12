@@ -236,3 +236,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 @media (pointer: coarse) {
   .terminal-clipboard > button { min-height: 36px; }
 }
+
+.workflow-progress, .session-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.workflow-progress { font-size: 12px; color: var(--muted); margin: 0 3px 8px; }
+.workflow-progress progress { accent-color: var(--blue); height: 8px; width: 120px; }
+#stages [data-status="completed"] span, #stages [data-activity="working"] span { color: var(--blue); }
+#stages :is([data-activity="attention"], [data-activity="ready"], [data-status="blocked"]) span { color: var(--orange); }
+.active-session-row > div { min-width: 0; }
+.session-actions { flex-shrink: 0; max-width: 100%; }
+.session-actions [data-session-close] { color: #a4262c; }
