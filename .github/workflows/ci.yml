@@ -24,3 +24,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: Check the workspace in Chromium
+        if: matrix.node == 24
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:browser

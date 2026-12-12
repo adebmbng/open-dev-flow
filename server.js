@@ -64,6 +64,11 @@ function approvalForWorkspace(change, artifacts) {
  return { ...current, changedArtifacts };
 }
 
+function requireActiveChange(id){
+ const change=requireChange(id);
+ if(change.archived)throw Error('Restore the initiative before starting a session.');
+ return change;
+}
 function requireChange(change){const c=get('SELECT * FROM changes WHERE id=?',change); if(!c) throw Error('Change not found'); return c;}
 function workflowFor(change){const saved=all('SELECT stage FROM workflow_steps WHERE change_id=? ORDER BY position',change);return saved.length?saved.map(x=>x.stage):defaultWorkflow();}
 function workflowArtifacts(workflow){return kinds.filter(k=>workflow.includes(k==='plan'||k==='test-data'?'planning':k));}
@@ -128,7 +133,30 @@ app.get('/api/agent-status',(req,res)=>{const sessions=all("SELECT id,change_id,
 app.get('/api/agent-events',(req,res)=>{const after=req.query.after;const cursor=typeof after==='string'&&/^[0-9]+$/.test(after)?Number(after):null;if(after!==undefined&&(!Number.isSafeInteger(cursor)||cursor<0))return res.status(400).json({error:'Invalid event cursor'});res.json({epoch:agentEventEpoch,cursor:agentEventSequence,events:cursor===null?[]:agentEvents.filter(e=>e.sequence>cursor)});});
 app.get('/api/bootstrap',(req,res)=>res.json({token,stages:stages.map(({skill,...s})=>s),kinds,roles,approvalGatedStages,workflowCustomization:true,customSteps:true,workflowStepInsertion:true,explicitPrReview:true,captureRecovery:true,initiativeAutomation:true,providers:{codex:providerAvailable('codex'),claude:providerAvailable('claude'),opencode:providerAvailable('opencode')}}));
 app.get('/api/changes/:id/overlaps',(req,res)=>{try{requireChange(req.params.id);const repos=all('SELECT role,path FROM repos WHERE change_id=?',req.params.id);const overlaps=[];for(const [sessionId,entry] of live){const session=get('SELECT s.id,s.stage,s.change_id,c.title FROM sessions s JOIN changes c ON c.id=s.change_id WHERE s.id=?',sessionId);if(!session)continue;const shared=repos.filter(r=>entry.paths.some(p=>r.path===p||r.path.startsWith(p+path.sep)||p.startsWith(r.path+path.sep)));if(shared.length)overlaps.push({...session,shared});}res.json(overlaps);}catch(e){res.status(400).json({error:e.message});}});
-app.get('/api/changes',(req,res)=>res.json(all('SELECT * FROM changes ORDER BY created DESC')));
+if(!db.prepare('PRAGMA table_info(changes)').all().some(c=>c.name==='archived'))
+ db.exec('ALTER TABLE changes ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
+app.get('/api/changes',(req,res)=>res.json(all(`
+ SELECT c.*,COUNT(w.stage) AS total,
+ SUM(CASE WHEN s.status IN ('completed','skipped') THEN 1 ELSE 0 END) AS done,
+ MAX(CASE WHEN s.status='blocked' THEN 1 ELSE 0 END) AS blocked,
+ MAX(CASE WHEN s.status='awaiting engineer' THEN 1 ELSE 0 END) AS waiting
+ FROM changes c LEFT JOIN workflow_steps w ON w.change_id=c.id
+ LEFT JOIN stages s ON s.change_id=w.change_id AND s.stage=w.stage
+ GROUP BY c.id ORDER BY c.created DESC`)));
+app.put('/api/changes/:id/archive',(req,res)=>{
+ try {
+  const id=req.params.id;
+  requireChange(id);
+  if(typeof req.body.archived!=='boolean')throw Error('Choose archive or restore.');
+  if(req.body.archived){
+   automation.assertIdle(id);
+   if(get("SELECT id FROM sessions WHERE change_id=? AND status='running'",id)||[...shells.values()].some(s=>s.change===id))
+    throw Error('Close running sessions and terminals before archiving.');
+  }
+  run('UPDATE changes SET archived=? WHERE id=?',Number(req.body.archived),id);
+  res.json({ok:true});
+ } catch(error){res.status(400).json({error:error.message});}
+});
 app.post('/api/changes',(req,res)=>{try{const title=String(req.body.title||'').trim(); if(!title) throw Error('A title is required'); const workflow=validateWorkflow(req.body.workflow===undefined?defaultWorkflow():req.body.workflow),links=contextLinks(req.body.jiraUrl??'',req.body.prdUrl??''),change=id();
  const input=req.body.repositories??{};
  if(typeof input!=='object'||Array.isArray(input))throw Error('Provide checkout paths by repository role');
@@ -199,7 +227,7 @@ app.put('/api/changes/:id/stages/:stage',(req,res)=>{try{
  res.json({ok:true});
 }catch(e){res.status(400).json({error:e.message});}});
 app.post('/api/changes/:id/automation',(req,res)=>{try{
- res.json(automation.control(req.params.id,req.body.action,req.body.provider));
+ res.json(automation.control(req.params.id,req.body.action,req.body.provider,req.body.modes));
 }catch(e){res.status(400).json({error:e.message});}});
 app.get('/api/changes/:id/automation',(req,res)=>{try{
  requireChange(req.params.id);
@@ -240,11 +268,12 @@ function startStageSession(change,options,automatic=false){
 }
 app.post('/api/changes/:id/sessions',(req,res)=>{try{
  const change=req.params.id;
+ requireActiveChange(change);
  automation.assertIdle(change);
  if(req.body.autoAdvance)throw Error('Enable automation from the initiative controls.');
  res.json(startStageSession(change,req.body));
 }catch(e){res.status(400).json({error:e.message});}});
-app.post('/api/sessions/:id/resume',(req,res)=>{try{const old=get('SELECT * FROM sessions WHERE id=?',req.params.id);if(!old) throw Error('Session not found');automation.assertIdle(old.change_id);if(old.status==='running') throw Error('Attach to the running session instead');if(!['claude','opencode'].includes(old.provider)||!old.native_id) throw Error('Resume is not available for this session');if(!providerAvailable(old.provider))throw Error('Selected agent CLI is unavailable');const m=JSON.parse(old.manifest);if(approvalGatedStages.includes(old.stage) && (!approval(old.change_id)?.valid || approval(old.change_id).digest!==m.approval?.digest)) throw Error('The approved plan changed; start a fresh session');validDir(old.cwd);if(old.provider==='opencode')requireExistingOpenCodeSession(old.native_id,old.cwd);const sid=id(),logPath=path.join(dataDir,`${sid}.log`);const resumeArgs=old.provider==='claude'?['--dangerously-skip-permissions','--resume',old.native_id,'--system-prompt-snapshot','off','--append-system-prompt',sessionPolicy]:['--session',old.native_id];const proc=pty.spawn(old.provider,resumeArgs,{name:'xterm-256color',cols:100,rows:30,cwd:old.cwd,env:process.env});run('INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?)',sid,old.change_id,old.stage,old.provider,old.native_id,old.cwd,'running',now(),old.manifest,logPath);run('INSERT OR REPLACE INTO stages VALUES(?,?,?)',old.change_id,old.stage,'in progress');const entry={proc,clients:new Set(),paths:m.repositories.map(r=>r.path)};monitorAgentSession(sid,old.provider,entry);live.set(sid,entry);proc.onData(d=>{entry.monitor.write(d);fs.appendFileSync(logPath,d,{mode:0o600});for(const ws of entry.clients)if(ws.readyState===1)ws.send(JSON.stringify({type:'output',data:d}));});proc.onExit(result=>finishAgentSession(sid,entry,result));res.json({id:sid});}catch(e){res.status(400).json({error:e.message});}});
+app.post('/api/sessions/:id/resume',(req,res)=>{try{const old=get('SELECT * FROM sessions WHERE id=?',req.params.id);if(!old) throw Error('Session not found');requireActiveChange(old.change_id);automation.assertIdle(old.change_id);if(old.status==='running') throw Error('Attach to the running session instead');if(!['claude','opencode'].includes(old.provider)||!old.native_id) throw Error('Resume is not available for this session');if(!providerAvailable(old.provider))throw Error('Selected agent CLI is unavailable');const m=JSON.parse(old.manifest);if(approvalGatedStages.includes(old.stage) && (!approval(old.change_id)?.valid || approval(old.change_id).digest!==m.approval?.digest)) throw Error('The approved plan changed; start a fresh session');validDir(old.cwd);if(old.provider==='opencode')requireExistingOpenCodeSession(old.native_id,old.cwd);const sid=id(),logPath=path.join(dataDir,`${sid}.log`);const resumeArgs=old.provider==='claude'?['--dangerously-skip-permissions','--resume',old.native_id,'--system-prompt-snapshot','off','--append-system-prompt',sessionPolicy]:['--session',old.native_id];const proc=pty.spawn(old.provider,resumeArgs,{name:'xterm-256color',cols:100,rows:30,cwd:old.cwd,env:process.env});run('INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?)',sid,old.change_id,old.stage,old.provider,old.native_id,old.cwd,'running',now(),old.manifest,logPath);run('INSERT OR REPLACE INTO stages VALUES(?,?,?)',old.change_id,old.stage,'in progress');const entry={proc,clients:new Set(),paths:m.repositories.map(r=>r.path)};monitorAgentSession(sid,old.provider,entry);live.set(sid,entry);proc.onData(d=>{entry.monitor.write(d);fs.appendFileSync(logPath,d,{mode:0o600});for(const ws of entry.clients)if(ws.readyState===1)ws.send(JSON.stringify({type:'output',data:d}));});proc.onExit(result=>finishAgentSession(sid,entry,result));res.json({id:sid});}catch(e){res.status(400).json({error:e.message});}});
 const captureKinds={discovery:['discovery'],'debug-issue':['debug-issue'],'codacy-issues':['codacy-issues'],planning:['plan','test-data'],'baseline-api':['baseline-api'],'baseline-ui':['baseline-ui'],implementation:['implementation'],'implementation-review':['implementation-review'],'new-automation':['new-automation']};
 function finishAgentSession(sid,entry,{exitCode,signal}){
   run('UPDATE sessions SET status=? WHERE id=?',entry.closing?'closed':exitCode===0&&!signal?'exited':'failed',sid);
@@ -474,9 +503,10 @@ app.post('/api/sessions/:id/capture',(req,res)=>{try{res.json(startCapture(req.p
 function advanceCapture(j){if(j.status==='waiting'){try{if(fs.existsSync(j.file)){if(fs.statSync(j.file).size>2_000_000)throw Error('Capture file exceeds 2 MB');const obj=JSON.parse(fs.readFileSync(j.file,'utf8')),allowed=captureKinds[j.stage];if(!obj||typeof obj!=='object'||Array.isArray(obj)||Object.keys(obj).some(k=>!allowed.includes(k))||allowed.some(k=>typeof obj[k]!=='string'||!obj[k].trim()))throw Error('Agent output is missing required artifact text');if(allowed.some(k=>(latest(j.change,k)?.version||0)!==j.base[k]))throw Error('An artifact changed during capture; review it and request capture again');db.exec('BEGIN');try{for(const k of allowed){const current=latest(j.change,k);if(current?.content!==obj[k])run('INSERT INTO artifacts VALUES(?,?,?,?,?)',j.change,k,(current?.version||0)+1,obj[k],now());}db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}j.status='completed';recordAgentEvent(j.session,'artifacts-ready',null);fs.unlinkSync(j.file);}else if(Date.now()-j.created>(j.stage==='implementation-review'?7200000:600000)){j.status='failed';j.error='Timed out waiting for the agent. Check the session and try again.';}else if(!live.has(j.session)){j.status='failed';j.error='The session ended before the artifact was ready.';}}catch(e){j.status='failed';j.error=e.message;}}}
 app.get('/api/captures/:id',(req,res)=>{const j=captureJobs.get(req.params.id);if(!j)return res.status(404).json({error:'Capture not found'});advanceCapture(j);res.json(captureResponse(j));});
 app.get('/api/changes/:id/shell',(req,res)=>{try{requireChange(req.params.id);const entry=[...shells.values()].find(x=>x.change===req.params.id);res.json(entry?{id:entry.id,role:entry.role,cwd:entry.cwd}:null);}catch(e){res.status(404).json({error:e.message});}});
-app.post('/api/changes/:id/shell',(req,res)=>{try{requireChange(req.params.id);if([...shells.values()].some(x=>x.change===req.params.id))throw Error('A shell is already running for this change');if(!roles.includes(req.body.role))throw Error('Select a registered repository');const repo=get('SELECT path FROM repos WHERE change_id=? AND role=?',req.params.id,req.body.role);if(!repo)throw Error('Configure this repository first');const cwd=validDir(repo.path),shell=process.env.SHELL||'/bin/sh',sid=id();if(!path.isAbsolute(shell)||!fs.existsSync(shell))throw Error('The configured shell is unavailable');const proc=pty.spawn(shell,['-i'],{name:'xterm-256color',cols:100,rows:30,cwd,env:process.env});const entry={id:sid,change:req.params.id,role:req.body.role,cwd,proc,clients:new Set(),buffer:''};shells.set(sid,entry);proc.onData(d=>{entry.buffer=(entry.buffer+d).slice(-262144);for(const ws of entry.clients)if(ws.readyState===1)ws.send(JSON.stringify({type:'output',data:d}));});proc.onExit(({exitCode})=>{for(const ws of entry.clients)if(ws.readyState===1)ws.send(JSON.stringify({type:'exit',code:exitCode}));shells.delete(sid);});res.json({id:sid,role:entry.role,cwd});}catch(e){res.status(400).json({error:e.message});}});
+app.post('/api/changes/:id/shell',(req,res)=>{try{requireActiveChange(req.params.id);if([...shells.values()].some(x=>x.change===req.params.id))throw Error('A shell is already running for this change');if(!roles.includes(req.body.role))throw Error('Select a registered repository');const repo=get('SELECT path FROM repos WHERE change_id=? AND role=?',req.params.id,req.body.role);if(!repo)throw Error('Configure this repository first');const cwd=validDir(repo.path),shell=process.env.SHELL||'/bin/sh',sid=id();if(!path.isAbsolute(shell)||!fs.existsSync(shell))throw Error('The configured shell is unavailable');const proc=pty.spawn(shell,['-i'],{name:'xterm-256color',cols:100,rows:30,cwd,env:process.env});const entry={id:sid,change:req.params.id,role:req.body.role,cwd,proc,clients:new Set(),buffer:''};shells.set(sid,entry);proc.onData(d=>{entry.buffer=(entry.buffer+d).slice(-262144);for(const ws of entry.clients)if(ws.readyState===1)ws.send(JSON.stringify({type:'output',data:d}));});proc.onExit(({exitCode})=>{for(const ws of entry.clients)if(ws.readyState===1)ws.send(JSON.stringify({type:'exit',code:exitCode}));shells.delete(sid);});res.json({id:sid,role:entry.role,cwd});}catch(e){res.status(400).json({error:e.message});}});
 app.delete('/api/changes/:id/shell',(req,res)=>{try{requireChange(req.params.id);const entry=[...shells.values()].find(x=>x.change===req.params.id);if(!entry)throw Error('No shell is running');entry.proc.kill();res.json({ok:true});}catch(e){res.status(400).json({error:e.message});}});
 app.get('/api/sessions/:id/log',(req,res)=>{const s=get('SELECT * FROM sessions WHERE id=?',req.params.id);if(!s)return res.status(404).end();res.type('text/plain').send(fs.existsSync(s.log_path)?fs.readFileSync(s.log_path,'utf8'):'');});
+app.use('/vendor/diff',express.static(path.join(root,'node_modules/diff/dist')));
 app.use('/vendor/marked',express.static(path.join(root,'node_modules/marked/lib')));app.use('/vendor/purify',express.static(path.join(root,'node_modules/dompurify/dist')));app.use('/vendor/mermaid',express.static(path.join(root,'node_modules/mermaid/dist')));app.use('/vendor/xterm',express.static(path.join(root,'node_modules/@xterm/xterm')));app.use('/vendor/fit',express.static(path.join(root,'node_modules/@xterm/addon-fit')));app.use(express.static(path.join(root,'public')));
 // Terminal emulators answer device queries through the same stream as keyboard input.
 function isTerminalReport(data){

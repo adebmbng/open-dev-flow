@@ -1,10 +1,12 @@
 <h1><img src="public/brand/mark.svg" width="32" height="32" alt=""> open-dev-flow</h1>
 
-**An engineer-led workspace for the full software change.**
+**From idea to pull request. You stay in control.**
 
 Run it locally to take an initiative from discovery through implementation and review. Use a fresh Claude Code, Codex, or OpenCode session for each step, with explicit shared artifacts instead of automatically carrying every conversation forward.
 
 Enjoying open-dev-flow? [Star on GitHub](https://github.com/adebmbng/open-dev-flow).
+
+![Workspace with initiative filters, workflow progress and a saved discovery artifact](docs/workspace.png)
 
 ## What it does
 
@@ -17,7 +19,7 @@ Enjoying open-dev-flow? [Star on GitHub](https://github.com/adebmbng/open-dev-fl
 - Use the interactive agent terminal or open a separate manual terminal in a registered checkout. Select output and use **Copy selection**, or use **Paste** to send clipboard text to the active terminal. If the browser blocks direct clipboard access, the workspace opens a text field for manual copy or paste.
 - Keep versioned artifacts, approval records, session history, and handoff snapshots locally.
 
-Agents are instructed to respond in English, including in shared artifacts; source quotations, identifiers, code, and logs can retain their original form for accuracy. The engineer starts each step explicitly. Editing an approved plan or test-data table makes the approval stale. Implementation, review, and automation require the current plan and test data to be approved. Plan approval does not grant separate permissions for agent actions.
+Agents are instructed to respond in English, including in shared artifacts; source quotations, identifiers, code, and logs can retain their original form for accuracy. By default, the engineer starts each step explicitly. Editing an approved plan or test-data table makes the approval stale. Implementation, review, and automation require the current plan and test data to be approved. Plan approval does not grant separate permissions for agent actions.
 
 ## Requirements
 
@@ -88,11 +90,27 @@ Handoffs offer artifacts and repository paths only for the initiative’s select
 
 Each workflow step shows live agent activity when available. The progress bar counts completed and skipped steps. Under **Running sessions**, choose **Close session** to stop an agent and retain its history. Closing a session leaves the step status unchanged. Pause automation and finish or cancel pending artifact generation first.
 
+### Returning to work
+
+Use the sidebar counts to filter initiatives by attention, active sessions, blocked steps, or completion. A single initiative may match several filters. **Archive** hides inactive initiatives without deleting their artifacts or history. Choose **Archived** to restore one. Close live terminals and agent sessions first.
+
+Reloading the tab restores your step, tab, artifact and previously attached session if it is still running. Server restarts interrupt local processes. Open **History** to inspect logs or resume supported sessions. Unsaved Markdown stays in the current tab’s session storage, separate for each initiative and artifact. Save a version before closing the tab. **Compare versions** highlights additions and removals between saved revisions.
+
 ### Initiative automation
 
 Automation is off for new and existing initiatives by default. In an initiative, choose **Codex**, **Claude Code**, or **OpenCode** under **Automatic agent**, then select **Start automation**. That choice applies to the initiative and is separate from the provider in the manual session controls. Use **Pause** to stop a run, **Resume** to continue from the first unfinished selected step, or **Turn off** to return to manual operation or change providers. The initiative shows the active step and why it paused.
 
-Automation opens a normal coding session for each unfinished selected step. The terminal follows the running session, and the automation panel shows what the engineer agent is doing. Select **Pause and take control** to type into the session. The engineer agent uses the session output to guide the coding agent, requests shared artifacts from that session, and reviews the saved versions before advancing. It records plan and test-data approval as **Engineer agent**. Repository configuration and the coding agent's native permissions still apply.
+Expand **Step automation** before starting or resuming. The workspace saves these choices when you start or resume.
+
+| Mode | Behavior | Default for new runs in the UI |
+| --- | --- | --- |
+| Manual | Pauses before work. Save the required artifacts, mark the step completed, close its session and resume. | Discovery, debugging, Codacy and custom steps |
+| Review | Captures artifacts and stops for human review. Approve planning artifacts when applicable, mark the step completed and resume. | Technical planning and new automation |
+| Automatic | The engineer agent reviews captured work and can complete the step. Selecting this mode for planning delegates approval to the engineer agent. | Baseline checks, implementation and PR review |
+
+Existing runs without saved choices retain automatic behavior. **Resume / retry** retries an unfinished step after you resolve the reported blocker. It cannot roll back changes already made by an agent.
+
+Automation opens a normal coding session for each unfinished automated step. The terminal follows the running session, and the automation panel shows what the engineer agent is doing. Select **Pause and take control** to type into the session. The engineer agent uses the session output to guide the coding agent, requests shared artifacts from that session, and reviews the saved versions before advancing. In Automatic planning mode, it records plan and test-data approval as **Engineer agent**. Repository configuration and the coding agent's native permissions still apply.
 
 The engineer runs as a separate, persistent coding-agent session using the selected provider. Use **Open engineer agent terminal** in the automation panel to watch it or see its output after the run. The workspace gives it initiative context, recent step terminal output, and captured artifacts. Both kinds of sessions require the selected CLI and its normal authentication. A blocker pauses the initiative with a reason. Resume reuses both live sessions when available.
 

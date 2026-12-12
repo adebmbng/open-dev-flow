@@ -9,3 +9,7 @@ Issues and pull requests are welcome. For substantial changes, please open an is
 5. Open a pull request describing the change, why it is needed, and how you tested it.
 
 Keep pull requests focused and do not include secrets, private logs, or local `.workflow/` data. By submitting a contribution, you agree that it is licensed under the repository's [MIT License](LICENSE).
+
+## Browser checks
+
+Run `npx playwright install chromium` once, then `npm run test:browser`. To use an installed Chrome browser, run `CHROME_CHANNEL=chrome npm run test:browser`. The test runs against a temporary workspace and removes it on exit. Set `WORKSPACE_SCREENSHOT=docs/workspace.png` to refresh the README image using the test data.
