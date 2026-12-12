@@ -34,6 +34,8 @@ test('switching initiatives keeps history scoped to the selected step and attach
   w.HTMLDialogElement.prototype.close = function() { this.open = false; };
   const boot = { token: 'test', workflowCustomization: true, workflowStepInsertion: true, captureRecovery: true, explicitPrReview: true, stages, kinds: ['discovery','plan','test-data','implementation','baseline-api','new-automation'], roles: ['discovery','service','api','ui'], providers: { claude: true } };
   const changes = ['A', 'B'].map(id => ({ id, title: `Initiative ${id}`, description: '' }));
+  changes[1].jira_url = 'https://example.org/browse/DEV-123';
+  w.localStorage.setItem('open-dev-flow-last-initiative', 'B');
   const workflows = { A: stages.filter(s => s.id !== 'new-automation').map(s => s.id), B: stages.map(s => s.id) };
   w.fetch = async (url, options) => {
     if (url === '/api/bootstrap') return response(boot);
@@ -72,6 +74,24 @@ test('switching initiatives keeps history scoped to the selected step and attach
     await eventually(() => w.document.querySelector('[data-change="A"]'));
     await eventually(() => w.document.querySelector('[data-overview-session="session-b"]'));
     assert.match(w.document.querySelector('[data-overview-session="session-b"]').textContent,/Needs attention/);
+    assert.equal(w.document.title, 'Initiative B · open-dev-flow');
+    const search = w.document.querySelector('#initiative-search');
+    const filter = w.document.querySelector('#initiative-filter');
+    const visibleIds = () => [...w.document.querySelectorAll('[data-change]')].map(b => b.dataset.change);
+    filter.value = 'input';
+    filter.dispatchEvent(new w.Event('change'));
+    assert.deepEqual(visibleIds(), ['B']);
+    search.value = ' initiative A ';
+    search.dispatchEvent(new w.Event('input'));
+    assert.deepEqual(visibleIds(), []);
+    assert.equal(w.document.querySelector('#initiative-results').textContent, 'No matching initiatives');
+    assert.equal(w.document.querySelector('#title').textContent, 'Initiative B');
+    search.value = 'dev-123';
+    search.dispatchEvent(new w.Event('input'));
+    assert.deepEqual(visibleIds(), ['B']);
+    w.document.querySelector('#reset-filters').click();
+    assert.deepEqual(visibleIds(), ['A', 'B']);
+    assert.equal(w.document.activeElement, search);
     w.document.querySelector('#notifications-toggle').click();
     await eventually(() => eventRequests === 1 && notificationPolls.length === 1);
     notificationPolls[0]();
@@ -86,6 +106,7 @@ test('switching initiatives keeps history scoped to the selected step and attach
 
     w.document.querySelector('[data-change="A"]').click();
     await eventually(() => w.document.querySelector('#history-list').textContent.includes('native-a'));
+    assert.equal(w.localStorage.getItem('open-dev-flow-last-initiative'), 'A');
     const runningButtons = [...w.document.querySelectorAll('#active-session-list [data-session-attach]')];
     assert.deepEqual(runningButtons.map(button=>button.dataset.sessionAttach), ['session-a','session-a-older']);
     assert.match(w.document.querySelector('#active-session-list').textContent, /Latest/);

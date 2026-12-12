@@ -9,6 +9,7 @@ Enjoying open-dev-flow? [Star on GitHub](https://github.com/adebmbng/open-dev-fl
 ## What it does
 
 - Create an initiative and choose and order its workflow steps.
+- Return to the last initiative opened in this browser. Search by title, description, or Jira ticket and filter for running agents or sessions that need attention or input.
 - Create custom workflow steps by describing them to a code agent, which asks clarifying questions and saves the refined step locally.
 - Explore the existing system through engineer-led Q&A, then discuss and approve a technical plan and test-data table.
 - Optionally run baseline API and UI automation, implement the change, review the PR, and add new automation.
