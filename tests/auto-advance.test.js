@@ -198,3 +198,44 @@ test('pause preserves the visible session and resume reuses it',async()=>{
  await waitFor(url,'completed');
  assert.equal((await request(url)).sessions.length,2);
 });
+
+test('per-step controls validate, pause for manual work and never approve a review step',async()=>{
+ const url=await initiative({workflow:['planning']});
+ const start=modes=>({action:'start',provider:'codex',modes});
+ await request(url+'/automation','POST',start({discovery:'automatic'}),400);
+ await request(url+'/automation','POST',start({planning:'manual'}));
+ assert.match((await waitFor(url,'paused')).reason,/manually/);
+ assert.equal((await request(url)).sessions.length,0);
+ await request(url+'/automation','POST',{action:'resume',modes:{planning:'review'}});
+ const paused=await waitFor(url,'paused');
+ assert.equal(paused.modes.planning,'review');
+ assert.match(paused.reason,/Review and approve/);
+ const record=await request(url);
+ assert.equal(record.artifacts.length,2);
+ assert.ok(!record.approval?.valid);
+ await control(url,'resume');
+ assert.equal((await waitFor(url,'paused')).reviewStep,'planning');
+ assert.equal((await request(url)).sessions.length,record.sessions.length);
+ await request(url+'/stages/planning','PUT',{status:'completed'});
+ await control(url,'resume');
+ assert.match((await waitFor(url,'paused')).reason,/Approve the saved plan/);
+ await request(url+'/approve','POST',{approver:'Human'});
+ await control(url,'resume');
+ await waitFor(url,'completed');
+ assert.equal((await request(url)).approval.approver,'Human');
+});
+
+test('archive is reversible and preserves dashboard progress',async()=>{
+ const url=await initiative({workflow:['discovery']});
+ await request(url+'/stages/discovery','PUT',{status:'blocked'});
+ const summary=async()=> (await request('/api/changes')).find(c=>url.endsWith(c.id));
+ assert.equal((await summary()).blocked,1);
+ await request(url+'/archive','PUT',{archived:true});
+ assert.equal((await summary()).archived,1);
+ await request(url+'/automation','POST',{action:'start',provider:'codex'},400);
+ await request(url+'/sessions','POST',{stage:'discovery',provider:'codex'},400);
+ await request(url+'/archive','PUT',{archived:false});
+ assert.equal((await summary()).archived,0);
+ await request(url+'/stages/discovery','PUT',{status:'completed'});
+ assert.equal((await summary()).done,1);
+});

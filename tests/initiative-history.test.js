@@ -73,7 +73,7 @@ test('switching initiatives keeps history scoped to the selected step and attach
   w.eval(fs.readFileSync(path.join(root, 'public/terminal-keys.js'), 'utf8'));
   w.eval(fs.readFileSync(path.join(root, 'public/terminal-mobile.js'), 'utf8'));
   w.eval(fs.readFileSync(path.join(root, 'public/terminal-clipboard.js'), 'utf8'));
-  w.eval(fs.readFileSync(path.join(root, 'public/app.js'), 'utf8'));
+  w.eval(['sessions','workflow','artifacts','app'].map(name=>fs.readFileSync(path.join(root, 'public/'+name+'.js'), 'utf8')).join('\n'));
   try {
     await eventually(() => w.document.querySelector('[data-change="A"]'));
     await eventually(() => w.document.querySelector('[data-overview-session="session-b"]'));
@@ -172,5 +172,21 @@ test('switching initiatives keeps history scoped to the selected step and attach
     await eventually(() => !w.document.querySelector('[data-session-close="session-b-impl"]'));
     assert.match(w.document.querySelector('#history-list').textContent, /closed/);
     assert.equal(sessions.B[0].status, 'running');
+    w.document.querySelector('[data-stage="planning"]').click();
+    assert.match(w.document.querySelector('#step-next-action').textContent,/Go to Implementation/);
+    sessions.B.push({id:'engineer',stage:'initiative-engineer',provider:'codex',status:'running'});
+    w.document.querySelector('#refresh-sessions').click();
+    await eventually(()=>w.document.querySelector('[data-overview-session="engineer"]'));
+    w.document.querySelector('[data-overview-session="engineer"]').click();
+    await eventually(()=>sockets.at(-1).url.includes('id=engineer') && sockets.at(-1).readyState===1);
+    const editor=w.document.querySelector('#artifact-content');
+    await eventually(()=>!editor.readOnly);
+    editor.value='Private draft';
+    editor.dispatchEvent(new w.Event('input'));
+    sessions.B.at(-1).status='exited';
+    sockets.at(-1).onmessage({data:JSON.stringify({type:'exit',code:0})});
+    await eventually(()=>!w.document.querySelector('[data-overview-session="engineer"]'));
+    await new Promise(resolve=>setTimeout(resolve,20));
+    assert.equal(editor.value,'Private draft');
   } finally { dom.window.close(); }
 });
