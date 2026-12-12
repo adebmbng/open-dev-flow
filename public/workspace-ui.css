@@ -4,15 +4,15 @@
   --line: #d1d9e0;
   --bg: #f6f8fa;
   --paper: #fff;
-  --blue: #0969da;
-  --pale: #ddf4ff;
+  --blue: #006e65;
+  --pale: #dcf6ef;
   --orange: #7d4e00;
 }
 
 body { font: 14px/1.5 system-ui, sans-serif; }
 a { color: var(--blue); }
 :where(a, button, input, select, textarea, summary):focus-visible {
-  outline: 2px solid #0969da;
+  outline: 2px solid #006e65;
   outline-offset: 3px;
 }
 button:disabled { cursor: default; opacity: .65; }
@@ -34,9 +34,10 @@ button:not(.secondary):disabled { filter: none; }
   flex-wrap: wrap;
   gap: 8px 28px;
   padding: 8px 24px;
-  background: #24292f;
+  background: #112d32;
 }
 .app-header .brand { color: white; text-decoration: none; }
+.app-header .brand { font-size: 17px; letter-spacing: -.035em; gap: 9px; }
 .brand-mark { display: block; flex: none; }
 .nav-icon {
   width: 16px;
@@ -59,8 +60,8 @@ button:not(.secondary):disabled { filter: none; }
   font-weight: 600;
   text-decoration: none;
 }
-.app-nav a:hover, .app-nav [aria-current] { background: #32383f; color: #fff; }
-.app-nav [aria-current] { box-shadow: inset 0 -2px #a6d4ff; }
+.app-nav a:hover, .app-nav [aria-current] { background: #21464b; color: #fff; }
+.app-nav [aria-current] { box-shadow: inset 0 -2px #5ee3bd; }
 .app-header .notification-toggle { margin: 0 0 0 auto; color: #f0f3f6; background: transparent; }
 
 main:has(> .workspace) { grid-template-columns: 248px minmax(0, 1fr); min-height: calc(100vh - 60px); }
@@ -69,6 +70,10 @@ main > aside { background: #f6f8fa; padding: 18px 12px; gap: 12px; }
 .aside-head h2 { font-size: 14px; margin: 0; }
 .aside-head button { font-size: 12px; padding: 7px 8px; }
 #import-handoff { font-size: 12px; align-self: flex-start; padding: 6px 9px; }
+#initiative-filters:not([hidden]) { display: grid; gap: 6px; min-width: 0; }
+#initiative-filters :is(input, select) { width: 100%; min-width: 0; font-size: 13px; padding: 8px; }
+#initiative-results:empty { display: none; }
+#initiative-results, #reset-filters { font-size: 12px; color: var(--muted); }
 #changes .initiative-list-item { margin-bottom: 4px; }
 #changes button { overflow-wrap: anywhere; }
 #changes button.selected { background: var(--pale); box-shadow: inset 3px 0 var(--blue); }
@@ -198,17 +203,21 @@ main > aside { background: #f6f8fa; padding: 18px 12px; gap: 12px; }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
   outline-color: var(--blue);
 }
-.app-header :focus-visible { outline-color: #a6d4ff; }
+.app-header :focus-visible { outline-color: #5ee3bd; }
 .good { background: var(--pale); color: #0550ae; }
 .attention, .pr-flags .changed { background: #fff8c5; color: var(--orange); }
 .custom-tag, .pr-flags span { background: var(--bg); color: var(--muted); }
 .pr-flags .ready-for-review { background: var(--pale); color: #0550ae; }
 .filter-button[aria-pressed=true] { background: var(--blue); border-color: var(--blue); }
-#toast { background: #24292f; }
+#toast { background: #112d32; }
 #changes .initiative-agents { border-color: var(--line); }
 #changes .initiative-activity.attention, #changes .activity-attention { color: var(--orange); }
 @media (max-width: 650px) {
-  #changes .initiative-list-item { background: var(--paper); border-color: var(--line); }
+  #initiative-filters:not([hidden]) { display: grid; gap: 6px; min-width: 0; }
+#initiative-filters :is(input, select) { width: 100%; min-width: 0; font-size: 13px; padding: 8px; }
+#initiative-results:empty { display: none; }
+#initiative-results, #reset-filters { font-size: 12px; color: var(--muted); }
+#changes .initiative-list-item { background: var(--paper); border-color: var(--line); }
 }
 
 .terminal-clipboard {
@@ -227,3 +236,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 @media (pointer: coarse) {
   .terminal-clipboard > button { min-height: 36px; }
 }
+
+.workflow-progress, .session-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.workflow-progress { font-size: 12px; color: var(--muted); margin: 0 3px 8px; }
+.workflow-progress progress { accent-color: var(--blue); height: 8px; width: 120px; }
+#stages [data-status="completed"] span, #stages [data-activity="working"] span { color: var(--blue); }
+#stages :is([data-activity="attention"], [data-activity="ready"], [data-status="blocked"]) span { color: var(--orange); }
+.active-session-row > div { min-width: 0; }
+.session-actions { flex-shrink: 0; max-width: 100%; }
+.session-actions [data-session-close] { color: #a4262c; }
