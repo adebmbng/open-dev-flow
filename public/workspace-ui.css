@@ -181,7 +181,7 @@ main > aside { background: var(--bg); padding: 18px 12px; gap: 12px; }
 }
 @media (max-width: 650px) {
   .app-header { padding: 8px 12px; }
-  .app-nav { order: 2; width: 100%; }
+
   .app-nav a { padding: 6px; font-size: 12px; }
   main > aside { padding: 10px 12px; }
   .aside-head { margin-bottom: 6px; }
@@ -276,7 +276,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   #overview-counts { grid-template-columns: repeat(4, minmax(0,1fr)); }
   #overview-counts button { text-align: center; padding-inline: 2px; font-size: 11px; }
   #overview-counts strong { display: block; }
-  #changes { max-height: 180px; overflow: auto; }
+
   #agent-terminal-panel:not(.expanded) #terminal { height: 58dvh; }
   #handoff .terminal-controls { flex-wrap: wrap; }
   .terminal-controls button, .view-toggle button { min-height: 40px; }
@@ -284,3 +284,60 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .change-head h1 { overflow-wrap: anywhere; }
 }
 #terminal, #shell-terminal { overflow: hidden; min-width: 0; max-width: 100%; }
+
+.mobile-menu, #initiative-switcher, #initiative-actions-toggle { display: none; }
+@media (max-width: 850px) {
+  .app-header {
+    min-height: 58px;
+    padding: calc(7px + env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 7px max(12px,env(safe-area-inset-left));
+  }
+  .app-header .mobile-menu {
+    display: block;
+    margin-left: auto;
+    background: transparent;
+    color: white;
+    border-color: #628487;
+    min-height: 44px;
+    padding: 6px 14px;
+  }
+  .app-header:not(.menu-open) :is(.app-nav,.theme-toggle,.notification-toggle),
+  .app-header .notification-toggle:disabled { display: none; }
+  .app-header .app-nav { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
+  .app-header :is(.app-nav a,.theme-toggle,.notification-toggle) { min-height: 44px; }
+  .app-header .notification-toggle { margin: 0; }
+  main > aside { display: block; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--line); }
+  .aside-head { margin: 0; }
+  .aside-head:has(#initiative-switcher:not([hidden])) h2 { display: none; }
+  #initiative-actions-toggle { display: block; min-height: 44px; font-size: 13px; }
+  #initiative-actions-toggle[aria-expanded=false] + #initiative-actions { display: none; }
+  #initiative-actions-toggle[aria-expanded=true] + #initiative-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); width: 100%; }
+  #initiative-actions-toggle::after { content: ' +'; }
+  #initiative-actions-toggle[aria-expanded=true]::after { content: ' −'; }
+  #initiative-switcher { display: inline-flex; align-items: center; gap: 8px; }
+  #initiative-switcher::after { content: ''; width: 6px; height: 6px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg) translateY(-2px); }
+  #initiative-switcher[aria-expanded=true]::after { transform: rotate(225deg); }
+  .aside-head button, #import-handoff, #initiative-filters :is(input,select,button) { min-height: 44px; }
+  #import-handoff { margin: 8px 0; }
+  #initiative-filters :is(input,select), .workspace :is(input,textarea,select) { font-size: 16px; }
+  aside:has(#initiative-switcher:not([hidden])[aria-expanded=false]) :is(#initiative-filters,#import-handoff),
+  aside:has(#initiative-switcher[aria-expanded=false]) #changes .initiative-list-item:not(:has(.selected + .initiative-agents)) { display: none; }
+  #changes .initiative-list-item { margin: 8px 0 0; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; }
+  #changes .initiative-agents { margin: 0; padding: 0; border: 0; }
+  #changes .initiative-agents button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 12px;
+    min-height: 46px;
+    font-size: 13px;
+    border-top: 1px solid var(--line);
+    border-radius: 0;
+  }
+  #changes .initiative-agents small { text-align: right; flex: 0 0 36%; font-size: 12px; }
+  #content, #agent-terminal-panel { scroll-margin-top: 10px; }
+  .change-head { gap: 8px; flex-direction: column; }
+  .change-head h1 { font-size: 22px; line-height: 1.25; }
+  .change-head .actions button, .tabs button, #step-next-action { min-height: 44px; }
+  .workspace { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+}

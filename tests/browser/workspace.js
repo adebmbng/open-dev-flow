@@ -84,7 +84,50 @@ async function run() {
     await page.locator('#content').waitFor();
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
     if (process.env.WORKSPACE_SCREENSHOT) await page.screenshot({ path: process.env.WORKSPACE_SCREENSHOT });
+    // Multiple sessions on one initiative must fit their card, including long step labels.
+    const mockSessions = ['discovery', 'planning', 'implementation', 'implementation-review'].map(
+      (stage, i) => ({
+        id: 'mobile-' + i,
+        change_id: id,
+        stage,
+        provider: 'claude',
+        activity: 'ready',
+        created: new Date().toISOString(),
+      }),
+    );
+    await page.route('**/api/agent-status', (route) => route.fulfill({ json: { sessions: mockSessions } }));
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    const activeRows = page.locator('#changes [data-overview-session]');
+    await activeRows.nth(3).waitFor();
+    for (const width of [390, 320, 430, 768]) {
+      await page.setViewportSize({ width, height: 844 });
+      assert.equal(await activeRows.count(), 4);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert.match(await page.innerText('#changes .selected'), /4 active/);
+      assert.ok(
+        await activeRows.evaluateAll((rows) =>
+          rows.every((row) => {
+            const card = row.closest('.initiative-list-item').getBoundingClientRect();
+            const rect = row.getBoundingClientRect();
+            return rect.height >= 44 && rect.bottom <= card.bottom + 1 && rect.right <= innerWidth;
+          }),
+        ),
+        'All four sessions must be visible and tappable at ' + width,
+      );
+    }
+    await page.click('.mobile-menu');
+    assert.equal(await page.locator('.app-nav a:visible').count(), 4);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.isVisible('.app-nav'), false);
+    await page.click('#initiative-switcher');
+    assert.equal(await page.locator('[data-change]:visible').count(), 2);
+    await page.click('#initiative-switcher');
+    assert.equal(await page.locator('[data-overview-session]:visible').count(), 4);
+    await page.unroute('**/api/agent-status');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await page.locator('#content').waitFor();
     for (const tab of ['handoff', 'artifacts', 'history', 'shell']) {
       await page.click('[data-tab="' + tab + '"]');
       assert.ok(
@@ -92,13 +135,18 @@ async function run() {
         'overflow on ' + tab,
       );
     }
+    await page.click('#initiative-actions-toggle');
     await page.click('#archive');
     await page.locator('#title').filter({ hasText: 'Retry failed exports' }).waitFor();
+    await page.click('#initiative-switcher');
     await page.selectOption('#initiative-filter', 'archived');
     await page.click('[data-change="' + id + '"]');
+    await page.locator('#title').filter({ hasText: 'Appointment reminders' }).waitFor();
+    await page.click('#initiative-actions-toggle');
     await page.locator('#archive').filter({ hasText: 'Restore' }).click();
     await page.locator('#archive').filter({ hasText: 'Archive' }).waitFor();
     // A real PTY with a local fixture checks reconnect without contacting a provider.
+    await page.click('#initiative-switcher');
     await page.click('[data-change="' + other + '"]');
     await page.locator('#title').filter({ hasText: 'Retry failed exports' }).waitFor();
     await page.click('[data-tab="handoff"]');
@@ -129,6 +177,7 @@ async function run() {
     for (const route of ['custom-steps', 'prerequisites', 'pull-requests']) {
       await page.goto(base + '/' + route + '.html');
       assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+      await page.click('.mobile-menu');
       assert.ok(await page.isVisible('.theme-toggle'));
     }
     assert.deepEqual(errors, []);

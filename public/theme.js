@@ -22,6 +22,27 @@
       } catch {}
       label();
     };
-    document.querySelector('.app-header')?.append(toggle);
+    const header = document.querySelector('.app-header');
+    const navigation = header.querySelector('.app-nav');
+    const menu = document.createElement('button');
+    menu.type = 'button';
+    menu.className = 'secondary mobile-menu';
+    navigation.id = 'app-navigation';
+    menu.setAttribute('aria-controls', navigation.id);
+    function setOpen(open) {
+      header.classList.toggle('menu-open', open);
+      menu.setAttribute('aria-expanded', String(open));
+      menu.textContent = open ? 'Close' : 'Menu';
+    }
+    setOpen(false);
+    menu.onclick = () => setOpen(!header.classList.contains('menu-open'));
+    header.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && header.classList.contains('menu-open')) {
+        setOpen(false);
+        menu.focus();
+      }
+    });
+    navigation.before(menu);
+    header.append(toggle);
   });
 })();

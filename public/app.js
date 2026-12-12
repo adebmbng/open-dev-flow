@@ -303,6 +303,7 @@ $('#archive').onclick = safe(async () => {
     $('#empty').hidden = false;
     document.title = 'Workspace · open-dev-flow';
     activityFilter.value = 'archived';
+    showInitiatives(true);
     renderChangeList();
   }
 });
@@ -315,6 +316,27 @@ $('#reset-filters').onclick = () => {
   renderChangeList();
   searchInitiatives.focus();
 };
+
+const actionsToggle = $('#initiative-actions-toggle');
+actionsToggle.onclick = () => {
+  actionsToggle.setAttribute('aria-expanded', String(actionsToggle.getAttribute('aria-expanded') !== 'true'));
+};
+const switcher = $('#initiative-switcher');
+function showInitiatives(expanded) {
+  switcher.setAttribute('aria-expanded', String(expanded));
+  switcher.textContent = expanded ? 'Back to workspace' : 'All initiatives';
+  if (!expanded) {
+    clearInitiativeFilters();
+    if (change?.archived) activityFilter.value = 'archived';
+    renderChangeList();
+  }
+}
+switcher.onclick = () => showInitiatives(switcher.getAttribute('aria-expanded') !== 'true');
+function returnToWorkspace(target) {
+  if (!switcher.offsetWidth) return;
+  showInitiatives(false);
+  target.scrollIntoView({ block: 'start' });
+}
 
 function renderChangeList() {
   const focused = document.activeElement?.dataset;
@@ -342,6 +364,7 @@ function renderChangeList() {
       return false;
     return categories[filter] ? Boolean(categories[filter](c)) : true;
   });
+  switcher.hidden = !overviewRows.length;
   $('#initiative-filters').hidden = !overviewRows.length;
   $('#reset-filters').hidden = !filtered;
   $('#initiative-results').textContent = !filtered
@@ -357,7 +380,12 @@ function renderChangeList() {
       return `<div class="initiative-list-item"><button data-change="${escapeHtml(c.id)}" class="${change?.id === c.id ? 'selected' : ''}" aria-current="${change?.id === c.id ? 'true' : 'false'}">${escapeHtml(c.title)}${c.total ? `<span class="initiative-activity">${c.done}/${c.total} steps${c.blocked ? ' · Blocked' : c.waiting ? ' · Awaiting engineer' : c.done === c.total ? ' · Complete' : ''}</span>` : ''}${highest ? `<span class="initiative-activity ${escapeHtml(highest.activity)}">${active.length} active · ${escapeHtml(activityLabel(highest.activity))}</span>` : ''}</button>${active.length ? `<div class="initiative-agents">${active.map((s) => `<button type="button" data-overview-session="${escapeHtml(s.id)}" data-overview-change="${escapeHtml(c.id)}" data-overview-stage="${escapeHtml(s.stage)}"><span>${escapeHtml(s.stage === 'initiative-engineer' ? 'Engineer agent' : boot.stages.find((x) => x.id === s.stage)?.title || s.stage)} · ${escapeHtml(s.provider)}</span><small class="activity-${escapeHtml(s.activity)}">${escapeHtml(activityLabel(s.activity))}</small></button>`).join('')}</div>` : ''}</div>`;
     })
     .join('');
-  $$('[data-change]').forEach((b) => (b.onclick = safe(() => openChange(b.dataset.change))));
+  $$('[data-change]').forEach((button) => {
+    button.onclick = safe(async () => {
+      await openChange(button.dataset.change);
+      if (change?.id === button.dataset.change) returnToWorkspace($('#content'));
+    });
+  });
   $$('[data-overview-session]').forEach(
     (b) =>
       (b.onclick = safe(async () => {
@@ -377,6 +405,7 @@ function renderChangeList() {
         selectSessionStage(session);
         switchTab('handoff');
         if (attached !== session.id || socket?.readyState >= 2) attach(session.id);
+        returnToWorkspace($('#agent-terminal-panel'));
       })),
   );
   if (focused?.change || focused?.overviewSession)
@@ -450,6 +479,7 @@ async function openChange(id) {
   const view = rememberedView(id);
   const requestId = ++changeLoadId;
   if (switching) {
+    actionsToggle.setAttribute('aria-expanded', 'false');
     detachAgent();
     if ($('#automation-provider')) $('#automation-provider').value = '';
     reviewLinksEdited = false;
@@ -843,6 +873,7 @@ async function init() {
     if (initial) await openChange(initial.id);
     else {
       activityFilter.value = 'archived';
+      showInitiatives(true);
       renderChangeList();
     }
   }
