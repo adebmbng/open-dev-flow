@@ -1,4 +1,5 @@
 'use strict';
+const {SerializeAddon}=require('@xterm/addon-serialize');
 const {Terminal}=require('@xterm/headless');
 
 // Classify only recognizable controls in the visible terminal. Free-form output
@@ -24,8 +25,8 @@ function detectActivity(provider,screen,title=''){
  return 'unknown';
 }
 
-function createActivityMonitor({provider,onState,runDetector=detectActivity}){
- const terminal=new Terminal({cols:100,rows:30,scrollback:0,allowProposedApi:true});
+function createActivityMonitor({provider,onState,scrollback=0,runDetector=detectActivity}){
+ const terminal=new Terminal({cols:100,rows:30,scrollback,allowProposedApi:true});
  let state='unknown',timer=null,closed=false,title='';
  const titleSubscription=terminal.onTitleChange(value=>{title=value;schedule()});
  function setState(next){if(next!==state){const previous=state;state=next;onState(next,previous)}}
@@ -33,7 +34,17 @@ function createActivityMonitor({provider,onState,runDetector=detectActivity}){
  function schedule(){if(!closed&&!timer)timer=setTimeout(sample,800)}
  function sample(){timer=null;if(closed)return;try{setState(runDetector(provider,snapshot(),title))}catch{setState('unknown')}}
  return {
-  write(data){if(!closed)terminal.write(data,schedule)},
+  write(data,parsed){if(!closed)terminal.write(data,()=>{schedule();parsed?.()})},
+  // Queue the snapshot between parsed writes so live output starts at its boundary.
+  restore(send){
+   terminal.write('',()=>{
+    if(closed)return;
+    const addon=new SerializeAddon();
+    terminal.loadAddon(addon);
+    try{send({type:'output',cols:terminal.cols,rows:terminal.rows,data:addon.serialize()})}
+    finally{addon.dispose()}
+   });
+  },
   input(data){if(!closed&&/[\r\n]/.test(data))setState('unknown')},
   resize(cols,rows){if(!closed){terminal.resize(cols,rows);schedule()}},
   close(){closed=true;if(timer)clearTimeout(timer);titleSubscription.dispose();terminal.dispose()}

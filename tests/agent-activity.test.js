@@ -26,3 +26,21 @@ test('provider-specific cues detect attention, work and ready without treating u
  assert.equal(detectActivity('claude','❯\nesc to cancel'), 'unknown');
  assert.equal(detectActivity('unknown','❯\nshift+tab'), 'unknown');
 });
+
+test('review reconnect restores the current grid before subsequent live output',async()=>{
+ const monitor=createActivityMonitor({provider:'claude',scrollback:1000,onState(){}});
+ try{
+  monitor.resize(112,32);
+  monitor.write('old spinner\r\x1b[2Kcurrent spinner');
+  const events=[];
+  monitor.restore(screen=>events.push(screen));
+  monitor.write(' next',()=>events.push('live'));
+  await eventually(()=>events.length===2);
+  const [screen,live]=events;
+  assert.equal(screen.cols,112);
+  assert.equal(screen.rows,32);
+  assert.match(screen.data,/current spinner/);
+  assert.doesNotMatch(screen.data,/old spinner|next/);
+  assert.equal(live,'live');
+ }finally{monitor.close()}
+});
