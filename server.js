@@ -124,9 +124,15 @@ app.post('/api/pull-requests/session',(req,res)=>{try{
  const cwd=validDir(process.env.OPEN_DEV_FLOW_REVIEW_WORKSPACE || path.join(os.homedir(),'go','src','github.com','bfi-finance'));const sid=id();
  const guidance=reviewSkillGuidance(provider,cwd);const prompt=`Review only this pull request: ${url}. Follow the review skills below and report any blockers without inventing results.\n\n${guidance.map(s=>`### ${s.name} (${s.path})\n${s.content}`).join('\n\n')}`;
  const args=provider==='claude'?['--dangerously-skip-permissions',prompt]:provider==='opencode'?['--prompt',prompt]:[prompt];const proc=pty.spawn(provider,args,{name:'xterm-256color',cols:100,rows:30,cwd,env:process.env});
- const entry={id:sid,url,provider,proc,clients:new Set(),buffer:'',activity:'unknown'};entry.monitor=createActivityMonitor({provider,onState:state=>{entry.activity=state;for(const ws of entry.clients)if(ws.readyState===1)ws.send(JSON.stringify({type:'activity',state}));}});prReviewSessions.set(sid,entry);
- proc.onData(d=>{entry.monitor.write(d);entry.buffer=(entry.buffer+d).slice(-262144);for(const ws of entry.clients)if(ws.readyState===1)ws.send(JSON.stringify({type:'output',data:d}));});
- proc.onExit(({exitCode})=>{entry.monitor.close();entry.proc=null;entry.exitCode=exitCode;for(const ws of entry.clients)if(ws.readyState===1)ws.send(JSON.stringify({type:'exit',code:exitCode}));prReviewSessions.delete(sid);});res.json({id:sid,provider});
+ const entry={id:sid,url,provider,proc,clients:new Set(),activity:'unknown'};entry.monitor=createActivityMonitor({provider,scrollback:1000,onState:state=>{entry.activity=state;for(const ws of entry.clients)if(ws.readyState===1)ws.send(JSON.stringify({type:'activity',state}));}});prReviewSessions.set(sid,entry);
+ proc.onData(d=>entry.monitor.write(d,()=>broadcast(entry,{type:'output',data:d})));
+ proc.onExit(({exitCode})=>{
+  prReviewSessions.delete(sid);
+  entry.monitor.write('',()=>{
+   broadcast(entry,{type:'exit',code:exitCode});
+   entry.monitor.close();
+  });
+ });res.json({id:sid,provider});
  }catch(e){res.status(400).json({error:e.message});}});
 app.delete('/api/pull-requests/session/:id',(req,res)=>{const entry=prReviewSessions.get(req.params.id);if(!entry)return res.status(404).json({error:'Review session not found'});entry.proc.kill();res.json({ok:true});});
 app.get('/api/agent-status',(req,res)=>{const sessions=all("SELECT id,change_id,stage,provider,native_id,created FROM sessions WHERE status='running' ORDER BY created DESC");res.json({sessions:sessions.filter(s=>live.has(s.id)).map(s=>({...s,activity:live.get(s.id).activity||'unknown'}))});});
@@ -512,6 +518,15 @@ app.use('/vendor/marked',express.static(path.join(root,'node_modules/marked/lib'
 function isTerminalReport(data){
  return /^(?:\x1b\[(?:[?>]?[0-9;]+c|\??[0-9]+;[0-9]+R|[0-9]+n|[0-9;]+t)|\x1b\](?:10|11|12);rgb:[0-9a-fA-F/]+(?:\x07|\x1b\\))+$/.test(data);
 }
-const server=http.createServer(app);const wss=new WebSocketServer({server});wss.on('connection',(ws,req)=>{const u=new URL(req.url,'http://localhost');if(!allowedHost(req.headers.host)||u.searchParams.get('token')!==token||req.headers.origin!==`http://${req.headers.host}`){ws.close();return;}const entry=live.get(u.searchParams.get('id'))||shells.get(u.searchParams.get('id'))||setupSessions.get(u.searchParams.get('id'))||customStepSessions.get(u.searchParams.get('id'))||prReviewSessions.get(u.searchParams.get('id'));if(!entry){const session=get('SELECT log_path FROM sessions WHERE id=?',u.searchParams.get('id'));if(session&&fs.existsSync(session.log_path))ws.send(JSON.stringify({type:'output',data:fs.readFileSync(session.log_path,'utf8')}));ws.close();return;}entry.clients.add(ws);if(prReviewSessions.get(u.searchParams.get('id'))===entry)ws.send(JSON.stringify({type:'activity',state:entry.activity}));if(entry.buffer)ws.send(JSON.stringify({type:'output',data:entry.buffer}));const record=get('SELECT log_path,change_id FROM sessions WHERE id=?',u.searchParams.get('id'));if(record && fs.existsSync(record.log_path)) ws.send(JSON.stringify({type:'output',data:fs.readFileSync(record.log_path,'utf8')}));ws.on('message',raw=>{try{const m=JSON.parse(raw);if(m.type==='input'&&typeof m.data==='string'){if(record&&automation.ownsSession(record.change_id,u.searchParams.get('id'))){if(isTerminalReport(m.data))entry.proc.write(m.data);return;}if(/[\r\n]/.test(m.data)){entry.attentionNotified=false;entry.awaitingReply=true;}entry.monitor?.input(m.data);entry.proc.write(m.data);}if(m.type==='resize'&&Number.isInteger(m.cols)&&Number.isInteger(m.rows)&&m.cols>0&&m.rows>0&&m.cols<500&&m.rows<200){entry.monitor?.resize(m.cols,m.rows);entry.proc.resize(m.cols,m.rows);}}catch{}});ws.on('close',()=>entry.clients.delete(ws));});
+const server=http.createServer(app);const wss=new WebSocketServer({server});wss.on('connection',(ws,req)=>{const u=new URL(req.url,'http://localhost');if(!allowedHost(req.headers.host)||u.searchParams.get('token')!==token||req.headers.origin!==`http://${req.headers.host}`){ws.close();return;}const entry=live.get(u.searchParams.get('id'))||shells.get(u.searchParams.get('id'))||setupSessions.get(u.searchParams.get('id'))||customStepSessions.get(u.searchParams.get('id'))||prReviewSessions.get(u.searchParams.get('id'));if(!entry){const session=get('SELECT log_path FROM sessions WHERE id=?',u.searchParams.get('id'));if(session&&fs.existsSync(session.log_path))ws.send(JSON.stringify({type:'output',data:fs.readFileSync(session.log_path,'utf8')}));ws.close();return;}
+if(prReviewSessions.get(u.searchParams.get('id'))===entry){
+ entry.monitor.restore(screen=>{
+  if(ws.readyState!==1)return;
+  ws.send(JSON.stringify(screen));
+  entry.clients.add(ws);
+ });
+ ws.send(JSON.stringify({type:'activity',state:entry.activity}));
+}else entry.clients.add(ws);
+if(entry.buffer)ws.send(JSON.stringify({type:'output',data:entry.buffer}));const record=get('SELECT log_path,change_id FROM sessions WHERE id=?',u.searchParams.get('id'));if(record && fs.existsSync(record.log_path)) ws.send(JSON.stringify({type:'output',data:fs.readFileSync(record.log_path,'utf8')}));ws.on('message',raw=>{try{const m=JSON.parse(raw);if(m.type==='input'&&typeof m.data==='string'){if(record&&automation.ownsSession(record.change_id,u.searchParams.get('id'))){if(isTerminalReport(m.data))entry.proc.write(m.data);return;}if(/[\r\n]/.test(m.data)){entry.attentionNotified=false;entry.awaitingReply=true;}entry.monitor?.input(m.data);entry.proc.write(m.data);}if(m.type==='resize'&&Number.isInteger(m.cols)&&Number.isInteger(m.rows)&&m.cols>0&&m.rows>0&&m.cols<500&&m.rows<200){entry.monitor?.resize(m.cols,m.rows);entry.proc.resize(m.cols,m.rows);}}catch{}});ws.on('close',()=>entry.clients.delete(ws));});
 if(require.main===module) server.listen(Number(process.env.PORT||3210),bindHost,()=>console.log(`open-dev-flow listening on ${bindHost}:${server.address().port}`));
 module.exports={server,db,buildManifest,promptFor,digest,approval,stages,submitToAgent};
