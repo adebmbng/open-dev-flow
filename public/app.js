@@ -518,6 +518,23 @@ async function openChange(id) {
       a.rel = 'noopener noreferrer';
       refs.append(a, document.createTextNode('  '));
     }
+  for (const subtask of change.jiraSubtasks || []) {
+    const stepTitle = boot.stages.find((item) => item.id === subtask.stage)?.title || subtask.stage;
+    const item = document.createElement('div');
+    if (subtask.issue_key) {
+      const link = document.createElement('a');
+      link.href = new URL('/browse/' + encodeURIComponent(subtask.issue_key), change.jira_url);
+      link.textContent = stepTitle + ' (' + subtask.issue_key + ')';
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      item.append(link);
+    } else {
+      item.textContent = stepTitle + ' (Jira subtask pending)';
+    }
+    if (subtask.error) item.append(' · ' + subtask.error);
+    else if (subtask.issue_key && subtask.desired !== subtask.synced) item.append(' · Jira status update pending');
+    refs.append(item);
+  }
   await loadChanges();
   await refreshAgentOverview();
   if (requestId !== changeLoadId) return;
@@ -1030,15 +1047,20 @@ $('#change-form').onsubmit = safe(async (e) => {
   }
   const error = $('#workflow-error');
   error.textContent = '';
+  const submit = e.target.querySelector('button:not([type])');
+  if (submit.disabled) return;
+  submit.disabled = true;
   let c;
   try {
     c = await api('/api/changes', {
       method: 'POST',
-      body: { ...d, repositories, workflow: draftWorkflow.filter((x) => x.enabled).map((x) => x.id) },
+      body: { ...d, createJiraSubtasks: d.createJiraSubtasks === 'on', repositories, workflow: draftWorkflow.filter((x) => x.enabled).map((x) => x.id) },
     });
   } catch (failure) {
     error.textContent = failure.message;
     return;
+  } finally {
+    submit.disabled = false;
   }
   e.target.reset();
   $('#change-dialog').close();

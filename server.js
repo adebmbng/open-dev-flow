@@ -16,6 +16,7 @@ fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 const db = new DatabaseSync(path.join(dataDir, 'workspace.db'));
 db.exec(`PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS changes(id TEXT PRIMARY KEY,title TEXT NOT NULL,description TEXT NOT NULL,created TEXT NOT NULL); CREATE TABLE IF NOT EXISTS workflow_steps(change_id TEXT NOT NULL,position INTEGER NOT NULL,stage TEXT NOT NULL,PRIMARY KEY(change_id,position),UNIQUE(change_id,stage)); CREATE TABLE IF NOT EXISTS repos(change_id TEXT,role TEXT,path TEXT,PRIMARY KEY(change_id,role)); CREATE TABLE IF NOT EXISTS artifacts(change_id TEXT,kind TEXT,version INTEGER,content TEXT,created TEXT,PRIMARY KEY(change_id,kind,version)); CREATE TABLE IF NOT EXISTS approvals(change_id TEXT PRIMARY KEY,digest TEXT,approver TEXT,created TEXT); CREATE TABLE IF NOT EXISTS stages(change_id TEXT,stage TEXT,status TEXT,PRIMARY KEY(change_id,stage)); CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,change_id TEXT,stage TEXT,provider TEXT,native_id TEXT,cwd TEXT,status TEXT,created TEXT,manifest TEXT,log_path TEXT); UPDATE sessions SET status='interrupted' WHERE status='running';`);
 for(const column of ['jira_url','prd_url','handoff_note']) if(!db.prepare('PRAGMA table_info(changes)').all().some(c=>c.name===column)) db.exec(`ALTER TABLE changes ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
+const jiraSubtasks = require('./jira-subtasks').createJiraSubtasks(db);
 function contextLinks(jira,prd){
  if(typeof jira!=='string'||typeof prd!=='string') throw Error('Jira and PRD links must be text');
  jira=jira.trim();prd=prd.trim();
@@ -164,6 +165,9 @@ app.put('/api/changes/:id/archive',(req,res)=>{
  } catch(error){res.status(400).json({error:error.message});}
 });
 app.post('/api/changes',(req,res)=>{try{const title=String(req.body.title||'').trim(); if(!title) throw Error('A title is required'); const workflow=validateWorkflow(req.body.workflow===undefined?defaultWorkflow():req.body.workflow),links=contextLinks(req.body.jiraUrl??'',req.body.prdUrl??''),change=id();
+ const createJiraSubtasks=req.body.createJiraSubtasks??false;
+ if(typeof createJiraSubtasks!=='boolean')throw Error('Choose whether to create Jira subtasks.');
+ if(createJiraSubtasks)jiraSubtasks.configuration(links.jira);
  const input=req.body.repositories??{};
  if(typeof input!=='object'||Array.isArray(input))throw Error('Provide checkout paths by repository role');
  const relevant=new Set(workflow.map(id=>stages.find(stage=>stage.id===id).role));
@@ -172,7 +176,7 @@ app.post('/api/changes',(req,res)=>{try{const title=String(req.body.title||'').t
   if(!relevant.has(role))throw Error('Repository role is outside the selected workflow: '+role);
   return [role,validDir(dir)];
  });
- db.exec('BEGIN');try{run('INSERT INTO changes(id,title,description,created,jira_url,prd_url) VALUES(?,?,?,?,?,?)',change,title,String(req.body.description||''),now(),links.jira,links.prd);workflow.forEach((step,i)=>run('INSERT INTO workflow_steps VALUES(?,?,?)',change,i,step));for(const [role,dir] of repos)run('INSERT INTO repos VALUES(?,?,?)',change,role,dir);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}res.json({id:change});}catch(e){res.status(400).json({error:e.message});}});
+ db.exec('BEGIN');try{run('INSERT INTO changes(id,title,description,created,jira_url,prd_url) VALUES(?,?,?,?,?,?)',change,title,String(req.body.description||''),now(),links.jira,links.prd);workflow.forEach((step,i)=>run('INSERT INTO workflow_steps VALUES(?,?,?)',change,i,step));for(const [role,dir] of repos)run('INSERT INTO repos VALUES(?,?,?)',change,role,dir);if(createJiraSubtasks)for(const step of workflow)run('INSERT INTO jira_subtasks(change_id,stage,summary) VALUES(?,?,?)',change,step,stages.find(s=>s.id===step).title);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}res.json({id:change});}catch(e){res.status(400).json({error:e.message});}});
 app.post('/api/changes/:id/workflow/steps',(req,res)=>{try{
  const change=req.params.id;requireChange(change);automation.assertIdle(change);const current=workflowFor(change),{stage,position,expectedWorkflow}=req.body;
  if(!Array.isArray(expectedWorkflow)||JSON.stringify(expectedWorkflow)!==JSON.stringify(current))return res.status(409).json({error:'The workflow changed. Reload the initiative and try again.'});
@@ -213,7 +217,7 @@ app.post('/api/handoffs/import',(req,res)=>{try{
  if(p.note)run('UPDATE changes SET handoff_note=? WHERE id=?',p.note,change);
  db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');if(importedSession)e.message+=' OpenCode session was imported separately and remains in OpenCode.';throw e;}res.json({id:change,warning});
  }catch(e){res.status(400).json({error:e.message});}});
-app.get('/api/changes/:id',(req,res)=>{try{const c=requireChange(req.params.id); const artifacts=kinds.map(k=>latest(c.id,k)).filter(Boolean);res.json({...c,automation:automation.status(c.id),workflow:workflowFor(c.id),suggestedReviewPrUrls:workflowFor(c.id).includes('implementation')?implementationPrLinks(c.id):[],repos:all('SELECT * FROM repos WHERE change_id=?',c.id),artifacts,approval:approvalForWorkspace(c.id,artifacts),stages:all('SELECT * FROM stages WHERE change_id=?',c.id),sessions:all('SELECT * FROM sessions WHERE change_id=? ORDER BY created DESC',c.id)});}catch(e){res.status(404).json({error:e.message});}});
+app.get('/api/changes/:id',(req,res)=>{try{const c=requireChange(req.params.id); const artifacts=kinds.map(k=>latest(c.id,k)).filter(Boolean);res.json({...c,automation:automation.status(c.id),jiraSubtasks:all('SELECT stage,issue_key,desired,synced,error FROM jira_subtasks WHERE change_id=?',c.id),workflow:workflowFor(c.id),suggestedReviewPrUrls:workflowFor(c.id).includes('implementation')?implementationPrLinks(c.id):[],repos:all('SELECT * FROM repos WHERE change_id=?',c.id),artifacts,approval:approvalForWorkspace(c.id,artifacts),stages:all('SELECT * FROM stages WHERE change_id=?',c.id),sessions:all('SELECT * FROM sessions WHERE change_id=? ORDER BY created DESC',c.id)});}catch(e){res.status(404).json({error:e.message});}});
 app.put('/api/changes/:id/repos/:role',(req,res)=>{try{requireChange(req.params.id);if(!roles.includes(req.params.role)) throw Error('Unknown role');const p=validDir(req.body.path);run('INSERT OR REPLACE INTO repos VALUES(?,?,?)',req.params.id,req.params.role,p);res.json({path:p});}catch(e){res.status(400).json({error:e.message});}});
 app.put('/api/changes/:id/artifacts/:kind',(req,res)=>{try{requireChange(req.params.id);if(!kinds.includes(req.params.kind)) throw Error('Unknown artifact'); const last=latest(req.params.id,req.params.kind), content=String(req.body.content||''); if(last?.content===content) return res.json(last); const version=(last?.version||0)+1;run('INSERT INTO artifacts VALUES(?,?,?,?,?)',req.params.id,req.params.kind,version,content,now());res.json({version});}catch(e){res.status(400).json({error:e.message});}});
 app.get('/api/changes/:id/artifacts/:kind/versions',(req,res)=>{try{requireChange(req.params.id);if(!kinds.includes(req.params.kind)) throw Error('Unknown artifact');res.json(all('SELECT version,content,created FROM artifacts WHERE change_id=? AND kind=? ORDER BY version DESC',req.params.id,req.params.kind));}catch(e){res.status(400).json({error:e.message});}});
@@ -528,5 +532,10 @@ if(prReviewSessions.get(u.searchParams.get('id'))===entry){
  ws.send(JSON.stringify({type:'activity',state:entry.activity}));
 }else entry.clients.add(ws);
 if(entry.buffer)ws.send(JSON.stringify({type:'output',data:entry.buffer}));const record=get('SELECT log_path,change_id FROM sessions WHERE id=?',u.searchParams.get('id'));if(record && fs.existsSync(record.log_path)) ws.send(JSON.stringify({type:'output',data:fs.readFileSync(record.log_path,'utf8')}));ws.on('message',raw=>{try{const m=JSON.parse(raw);if(m.type==='input'&&typeof m.data==='string'){if(record&&automation.ownsSession(record.change_id,u.searchParams.get('id'))){if(isTerminalReport(m.data))entry.proc.write(m.data);return;}if(/[\r\n]/.test(m.data)){entry.attentionNotified=false;entry.awaitingReply=true;}entry.monitor?.input(m.data);entry.proc.write(m.data);}if(m.type==='resize'&&Number.isInteger(m.cols)&&Number.isInteger(m.rows)&&m.cols>0&&m.rows>0&&m.cols<500&&m.rows<200){entry.monitor?.resize(m.cols,m.rows);entry.proc.resize(m.cols,m.rows);}}catch{}});ws.on('close',()=>entry.clients.delete(ws));});
+server.on('listening',()=>{
+ const timer=setInterval(()=>jiraSubtasks.tick().catch(error=>console.error('Jira subtask sync:',error.message)),2000);
+ timer.unref();
+ server.once('close',()=>clearInterval(timer));
+});
 if(require.main===module) server.listen(Number(process.env.PORT||3210),bindHost,()=>console.log(`open-dev-flow listening on ${bindHost}:${server.address().port}`));
 module.exports={server,db,buildManifest,promptFor,digest,approval,stages,submitToAgent};

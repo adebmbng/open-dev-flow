@@ -80,6 +80,10 @@ The workspace debug step includes these instructions directly for all supported 
 ## Workflow
 
 1. **Create an initiative.** Optionally add a Jira issue key or link and a Confluence PRD link. Select and arrange the built-in steps, then optionally enter local checkout paths before creating the initiative. Discovery and planning agents are instructed to read those references and relevant Confluence PRDs linked from the ticket description; inaccessible content is reported as a gap. Implementation carries the Jira reference into branch, worktree, and PR instructions. The same checkout can serve multiple roles. Technical plan must precede implementation, review, and automation steps.
+
+   To create Jira subtasks, enter the parent story and select **Create a Jira subtask for each selected step**. Configure the workspace server with `JIRA_ORIGIN` (for example, `https://bfifinance.atlassian.net`, without a trailing slash), `JIRA_EMAIL`, `JIRA_API_TOKEN`, and `JIRA_SUBTASK_TYPE_ID` (the numeric subtask issue type ID available in the story's project). The Jira account needs permission to view the story and create and transition subtasks. The subtask type must accept a summary and labels on creation.
+
+   The workspace creates subtasks in the background and uses Jira's available transitions to move them to **In Progress** and **Done** as steps start and complete. Reopen the initiative to see subtask links and any sync errors. The server retries failures automatically. If Jira never confirms an uncertain creation request, the server checks for the original subtask before attempting any further work on that step.
 2. **Discovery and Q&A.** Ask the agent about the existing system. Generate the discovery artifact from the session, review it, and ask follow-up questions.
 3. **Technical plan.** Discuss design options with the agent. Save and approve the plan and test-data table.
 4. **Implementation and optional automation.** Start the selected stages explicitly. Implementation is instructed to fetch the latest `master` and use a dedicated worktree. API and UI automation can be skipped or selected independently.
