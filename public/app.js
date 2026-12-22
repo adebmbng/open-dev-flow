@@ -722,7 +722,7 @@ $('#expand-terminal').onclick = () =>
 $('#expand-shell').onclick = () =>
   setShellExpanded(!$('#shell-terminal-panel').classList.contains('expanded'));
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || e.target.closest?.('.terminal-panel .xterm')) return;
+  if (e.key !== 'Escape' || e.target.closest?.('.terminal-panel :is(.xterm, .termen)')) return;
   if ($('#agent-terminal-panel').classList.contains('expanded')) setTerminalExpanded(false);
   if ($('#shell-terminal-panel').classList.contains('expanded')) setShellExpanded(false);
 });
