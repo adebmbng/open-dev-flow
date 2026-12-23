@@ -13,7 +13,7 @@
   "author": "",
   "type": "commonjs",
   "dependencies": {
-    "@adebmbng/termen": "0.1.0-alpha.3",
+    "@adebmbng/termen": "0.1.0-alpha.4",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-serialize": "^0.14.0",
     "@xterm/headless": "^6.0.0",
