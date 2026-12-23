@@ -62,7 +62,9 @@ npm test
 
 Add **Deployment** to a new or existing initiative and configure the service checkout. Open **Handoff and launch**, enter a request such as “Deploy to SIT” or “Check staging status”, and start a new session. Initiative automation pauses for this manual step.
 
-The agent discovers release conventions from repository instructions, workflow definitions, prior runs and available tools. It checks related application and configuration PRs, watches merge-triggered deployments and can create tags or dispatch workflows for the requested target. Status requests are read-only for remote systems. These boundaries are agent instructions. The agent uses your configured credentials and permissions.
+The agent discovers release conventions from repository instructions, workflow definitions, prior runs and available tools. It checks related application and configuration PRs, watches merge-triggered deployments and can create tags or dispatch workflows for the requested target. Status requests are read-only for remote systems.
+
+Starting a session authorizes discovery. Before each change, the agent asks in the terminal and shows the target, release and expected effects. Confirm one action at a time. A workflow can perform several automatic operations in one run. Separate actions, retries and promotions require fresh confirmation. These boundaries are agent instructions. The agent uses your configured credentials and permissions.
 
 Monitoring runs in the agent session. Review the automatically captured **deployment** artifact for versions, evidence and blockers. If capture times out after two hours, use **Generate shared artifacts** in the running session. Start a fresh session in the same step for “Deploy to UAT” or another request. The latest deployment history is always included and the agent rechecks live state before promotion.
 
