@@ -23,10 +23,11 @@ test('review exit refreshes GitHub status even when a refresh is already in flig
   throw Error(`Unexpected request ${endpoint}`);
  };
  w.WebSocket = class { static OPEN=1; constructor(){this.readyState=1;sockets.push(this);} send(){} };
- w.Terminal = class {loadAddon(){} open(){} onData(){} write(){}};
+ w.Terminal = class {loadAddon(){} open(){} onData(){} attachCustomKeyEventHandler(){} write(){}};
  w.FitAddon = {FitAddon:class {fit(){}}};
  w.eval(fs.readFileSync(path.join(root, 'public/terminal-clipboard.js'), 'utf8'));
  w.eval(fs.readFileSync(path.join(root, 'public/terminal-search.js'), 'utf8'));
+ w.eval(fs.readFileSync(path.join(root, 'public/terminal-keys.js'), 'utf8'));
  w.eval(fs.readFileSync(path.join(root,'public/pull-requests.js'),'utf8'));
  const wait = async predicate => {for(let i=0;i<100;i++){if(predicate())return;await new Promise(r=>setTimeout(r,10));}throw Error('Timed out');};
  try {
@@ -57,6 +58,7 @@ test('disables review for changes requested, commented, and approved statuses', 
  w.fetch=async url=>({ok:true,json:async()=>url==='/api/bootstrap'?{token:'token',providers:{claude:true,codex:true,opencode:true}}:url==='/api/pull-requests/session'?[]:{login:'me',items}});
  w.eval(fs.readFileSync(path.join(root, 'public/terminal-clipboard.js'), 'utf8'));
  w.eval(fs.readFileSync(path.join(root, 'public/terminal-search.js'), 'utf8'));
+ w.eval(fs.readFileSync(path.join(root, 'public/terminal-keys.js'), 'utf8'));
  w.eval(fs.readFileSync(path.join(root,'public/pull-requests.js'),'utf8'));
  try {
   for(let i=0;i<100&&w.document.querySelectorAll('.review-button').length<4;i++)await new Promise(r=>setTimeout(r,10));
@@ -73,6 +75,7 @@ test('enables another review after new commits arrive, unless the PR is a draft'
  w.fetch=async url=>({ok:true,json:async()=>url==='/api/bootstrap'?{token:'token',providers:{claude:true}}:url==='/api/pull-requests/session'?[]:{login:'me',items:items()}});
  w.eval(fs.readFileSync(path.join(root, 'public/terminal-clipboard.js'), 'utf8'));
  w.eval(fs.readFileSync(path.join(root, 'public/terminal-search.js'), 'utf8'));
+ w.eval(fs.readFileSync(path.join(root, 'public/terminal-keys.js'), 'utf8'));
  w.eval(fs.readFileSync(path.join(root,'public/pull-requests.js'),'utf8'));
  const wait=async predicate=>{for(let i=0;i<100;i++){if(predicate())return;await new Promise(r=>setTimeout(r,10));}throw Error('Timed out');};
  try {
@@ -99,10 +102,11 @@ test('filters review queues, search, and live session changes', async () => {
  const response=data=>({ok:true,json:async()=>data});
  w.fetch=async (url,options)=>url==='/api/bootstrap'?response({token:'token',providers:{claude:true}}):url==='/api/pull-requests/session'?response(options.method==='POST'?{id:'session',provider:'claude'}:[]):response({login:'me',items});
  w.WebSocket=class {static OPEN=1;constructor(){this.readyState=1;sockets.push(this);}send(){}};
- w.Terminal=class {loadAddon(){} open(){} onData(){} write(){}};
+ w.Terminal=class {loadAddon(){} open(){} onData(){} attachCustomKeyEventHandler(){} write(){}};
  w.FitAddon={FitAddon:class {fit(){}}};
  w.eval(fs.readFileSync(path.join(root, 'public/terminal-clipboard.js'), 'utf8'));
  w.eval(fs.readFileSync(path.join(root, 'public/terminal-search.js'), 'utf8'));
+ w.eval(fs.readFileSync(path.join(root, 'public/terminal-keys.js'), 'utf8'));
  w.eval(fs.readFileSync(path.join(root,'public/pull-requests.js'),'utf8'));
  const wait=async predicate=>{for(let i=0;i<100;i++){if(predicate())return;await new Promise(r=>setTimeout(r,10));}throw Error('Timed out');};
  const visible=()=>[...w.document.querySelectorAll('.pr-card')].filter(card=>!card.hidden).map(card=>card.querySelector('h2').textContent);
@@ -140,6 +144,7 @@ test('notifies once when a PR becomes ready and marks it in the list', async () 
  w.fetch=async url=>({ok:true,json:async()=>{if(url==='/api/bootstrap')return {token:'token',providers:{claude:true}};if(url==='/api/pull-requests/session')return [];requests++;return {login:'me',items:[pr()]};}});
  w.eval(fs.readFileSync(path.join(root, 'public/terminal-clipboard.js'), 'utf8'));
  w.eval(fs.readFileSync(path.join(root, 'public/terminal-search.js'), 'utf8'));
+ w.eval(fs.readFileSync(path.join(root, 'public/terminal-keys.js'), 'utf8'));
  w.eval(fs.readFileSync(path.join(root,'public/pull-requests.js'),'utf8'));
  const wait=async predicate=>{for(let i=0;i<100;i++){if(predicate())return;await new Promise(r=>setTimeout(r,10));}throw Error('Timed out');};
  try {

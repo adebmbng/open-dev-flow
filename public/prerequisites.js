@@ -22,7 +22,9 @@ const setupTerminal=document.querySelector('#setup-terminal');
 const setupFit=new FitAddon.FitAddon();setupTerm.loadAddon(setupFit);setupTerm.open(setupTerminal);setupFit.fit();
 const setupToolbar=installTerminalClipboard(setupTerm,setupTerminal,()=>setupId&&setupSocket?.readyState===WebSocket.OPEN&&setupSocket);
 installTerminalSearch(setupTerm,setupTerminal,setupToolbar);
-setupTerm.onData(data=>{if(setupSocket?.readyState===WebSocket.OPEN)setupSocket.send(JSON.stringify({type:'input',data}))});
+const sendSetup=data=>{if(setupSocket?.readyState===WebSocket.OPEN)setupSocket.send(JSON.stringify({type:'input',data}))};
+installAgentKeybindings(setupTerm,sendSetup);
+setupTerm.onData(sendSetup);
 function resizeSetup(){setupFit.fit();if(setupSocket?.readyState===WebSocket.OPEN)setupSocket.send(JSON.stringify({type:'resize',cols:setupTerm.cols,rows:setupTerm.rows}))}
 window.addEventListener('resize',resizeSetup);
 function attachSetup(session){if(setupSocket)setupSocket.close();setupId=session.id;setupTerm.reset();setupStart.disabled=true;setupStop.disabled=false;setupStatus.textContent='Connecting to '+session.provider+'…';const ws=new WebSocket(`ws://${location.host}/?id=${encodeURIComponent(session.id)}&token=${encodeURIComponent(setupToken)}`);setupSocket=ws;ws.onopen=()=>{if(setupSocket!==ws)return;setupStatus.textContent='Setup running with '+session.provider;resizeSetup()};ws.onmessage=e=>{if(setupSocket!==ws)return;const m=JSON.parse(e.data);if(m.type==='output')setupTerm.write(m.data);if(m.type==='exit'){setupId=null;setupStart.disabled=false;setupStop.disabled=true;setupStatus.textContent='Setup finished (exit '+m.code+'). Check again to refresh status.';check()}};ws.onclose=async()=>{if(setupSocket!==ws)return;if(setupId){try{const active=await setupRequest('/api/prerequisites/setup/session','GET');if(!active){setupId=null;setupStart.disabled=false;setupStop.disabled=true;setupStatus.textContent='Setup ended. Check again to refresh status.';check()}else setupStatus.textContent='Disconnected. Reload to reconnect.'}catch{setupStatus.textContent='Disconnected. Reload to reconnect.'}}}}
