@@ -164,3 +164,34 @@ test('initiative handoff preserves versions without transferring approval or loc
  const restored=(await request(`/api/changes/${imported.data.id}`)).data;assert.equal(restored.handoff_note,'Please continue');assert.equal(restored.approval,null);assert.equal(restored.repos[0].path,fs.realpathSync(tmp));assert.deepEqual((await request(`/api/changes/${imported.data.id}/artifacts/plan/versions`)).data.map(a=>a.content),['Second','First']);
  const bad=structuredClone(exported.data);bad.artifacts.push(bad.artifacts[0]);const before=(await request('/api/changes')).data.length;assert.equal((await request('/api/handoffs/import','POST',{handoff:bad,repos:{}})).status,400);assert.equal((await request('/api/changes')).data.length,before);
 });
+
+test('deployment requires intent and carries verified history into promotion', async () => {
+ const created = await request('/api/changes','POST',{
+  title:'Release', workflow:['deployment'], repositories:{service:tmp}
+ });
+ const url = '/api/changes/' + created.data.id;
+ const options = {stage:'deployment',provider:'codex',selected:[]};
+ for(const deploymentRequest of [undefined,'  ',42,'x'.repeat(2001)]) {
+  assert.equal((await request(url+'/preview','POST',{...options,deploymentRequest})).status,400);
+ }
+ const started = await request(url+'/sessions','POST',{...options,deploymentRequest:' Deploy to SIT '});
+ assert.equal(started.status,200,JSON.stringify(started.data));
+ const session = (await request(url)).data.sessions.find(s=>s.id===started.data.id);
+ const manifest = JSON.parse(session.manifest);
+ assert.match(promptFor(manifest),/Current engineer request: "Deploy to SIT"/);
+ const deployment = 'SIT verified at v1.2.3';
+ fs.writeFileSync(manifest.deploymentOutput,JSON.stringify({deployment}));
+ assert.equal((await request('/api/captures/'+started.data.captureId)).data.status,'completed');
+ await request(url+'/stages/deployment','PUT',{status:'completed'});
+ const next = await request(url+'/preview','POST',{...options,deploymentRequest:'Deploy to UAT'});
+ assert.equal(next.status,200);
+ assert.equal(next.data.artifacts[0].content,deployment);
+ assert.match(promptFor(next.data),/Deploy to UAT/);
+ const {WebSocket}=require('ws');
+ const ws=new WebSocket(base.replace('http','ws')+'/?id='+session.id+'&token='+token,{headers:{origin:base}});
+ await new Promise((resolve,reject)=>{
+  ws.on('open',()=>ws.send(JSON.stringify({type:'input',data:'done\r'})));
+  ws.on('message',raw=>{if(JSON.parse(raw).type==='exit'){ws.close();resolve();}});
+  ws.on('error',reject);
+ });
+});
