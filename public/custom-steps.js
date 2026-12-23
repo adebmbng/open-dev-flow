@@ -15,7 +15,9 @@ function ensureTerminal(){
  fit=new FitAddon.FitAddon();term.loadAddon(fit);term.open(terminalBox);fit.fit();
  const toolbar=installTerminalClipboard(term,terminalBox,()=>sessionId&&socket?.readyState===WebSocket.OPEN&&socket);
  installTerminalSearch(term,terminalBox,toolbar);
- term.onData(data=>{if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'input',data}))});
+ const send=data=>{if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'input',data}))};
+ installAgentKeybindings(term,send);
+ term.onData(send);
  window.addEventListener('resize',resize);
 }
 function resize(){if(!fit||terminalBox.hidden)return;fit.fit();if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'resize',cols:term.cols,rows:term.rows}));}
