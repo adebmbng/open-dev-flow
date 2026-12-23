@@ -44,3 +44,46 @@ test('review reconnect restores the current grid before subsequent live output',
   assert.equal(live,'live');
  }finally{monitor.close()}
 });
+
+test('phone-width footers do not make a working agent look ready',()=>{
+ const claude=footer=>`· Befuddling…\n──────\n❯ \n──────\n  ⏵⏵ bypass permissions on${footer}`;
+ assert.equal(detectActivity('claude',claude(' · esc to int…'),''),'working');
+ assert.equal(detectActivity('claude',claude(''),'◐ Claude Code'),'working');
+ assert.equal(detectActivity('claude',claude(' · ← for agen…'),'✳ Claude Code'),'ready');
+ assert.equal(detectActivity('codex','Working (0s • esc to\n  interrupt)'),'working');
+ assert.equal(detectActivity('opencode',' ⬝⬝■■ esc interrupt'),'working');
+ assert.equal(detectActivity('opencode',' ┃\n ┃ Ask anything… "Fix broken tests"\n ┃'),'ready');
+ assert.equal(detectActivity('claude','Do you want to proceed?\n❯ 1. Yes\n  2. No\nesc to cancel','◐ Claude Code'),'attention');
+});
+test('dim suggestions leave the prompt ready but a typed draft does not',async()=>{
+ for(const [provider,marker,footer] of [['claude','❯','⏵⏵ bypass permissions on'],['codex','›','? for shortcuts']]){
+  const states=[];
+  const monitor=createActivityMonitor({provider,onState:state=>states.push(state)});
+  try{
+   monitor.resize(42,16);
+   monitor.write(`\x1b[2J\x1b[H${marker} \x1b[2mrun the tests\x1b[22m\r\n${footer}`);
+   await eventually(()=>states.at(-1)==='ready');
+   monitor.write(`\x1b[2J\x1b[H${marker} my draft\r\n${footer}`);
+   await eventually(()=>states.at(-1)==='unknown');
+  }finally{monitor.close()}
+ }
+});
+
+test('a launch prompt holds back a placeholder prompt until work starts or the grace period ends',async()=>{
+ const idle='\x1b[2J\x1b[H› \x1b[2mAsk Codex to do anything\x1b[22m\r\n? for shortcuts';
+ for(const works of [true,false]){
+  const states=[],began=Date.now();
+  const monitor=createActivityMonitor({provider:'codex',startupGrace:works?60000:1500,onState:state=>states.push(state)});
+  try{
+   monitor.write(idle);
+   if(works){
+    await new Promise(r=>setTimeout(r,1000));assert.deepEqual(states,[]);
+    monitor.write('\x1b[2J\x1b[HWorking (0s • esc to interrupt)');await eventually(()=>states.length===1);
+    monitor.write(idle);
+   }
+   await eventually(()=>states.at(-1)==='ready');
+   assert.deepEqual(states,works?['working','ready']:['ready']);
+   if(!works)assert.ok(Date.now()-began>=1500);
+  }finally{monitor.close()}
+ }
+});
