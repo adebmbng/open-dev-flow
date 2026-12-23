@@ -53,7 +53,10 @@ function renderAutomation() {
       }),
     );
   }
-  for (const select of modes.querySelectorAll('select')) select.disabled = busy;
+  for (const select of modes.querySelectorAll('select')) {
+    select.disabled = busy || select.dataset.mode === 'deployment';
+    if (select.dataset.mode === 'deployment') select.value = 'manual';
+  }
   $('#automation-resume').textContent = reason ? 'Resume / retry' : 'Resume';
   const engineerButton = $('#open-engineer-session');
   if (engineerButton) {
@@ -195,6 +198,14 @@ function renderStepAction(sessions) {
     status.textContent = 'Approve the saved plan and test data before resuming.';
     button.textContent = 'Review plan and test data';
     action = openApproval;
+  } else if (stage === 'deployment' && stepStatus(stage) === 'completed' && !missing.length) {
+    status.textContent = 'Deployment complete. You can request another environment or check status.';
+    button.textContent = 'New deployment request';
+    action = () => {
+      switchTab('handoff');
+      $('#handoff-settings').open = true;
+      $('#deployment-request').focus();
+    };
   } else if (['completed', 'skipped'].includes(stepStatus(stage))) {
     const pending = initiativeStages().filter((x) => !['completed', 'skipped'].includes(stepStatus(x.id)));
     const next =
@@ -235,7 +246,7 @@ function renderStepAction(sessions) {
     action = () => {
       switchTab('handoff');
       $('#handoff-settings').open = true;
-      $('#provider').focus();
+      $(stage === 'deployment' ? '#deployment-request' : '#provider').focus();
     };
   }
   button.hidden = !action;

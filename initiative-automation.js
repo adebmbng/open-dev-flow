@@ -67,7 +67,7 @@ function createInitiativeAutomation({db,get,run,id,workflowFor,latest,captureKin
    for (stage of workflowFor(change)) {
     signal.throwIfAborted();
     const saved = get('SELECT status FROM stages WHERE change_id=? AND stage=?',change,stage)?.status;
-    const mode=job.modes[stage]||'automatic';
+    const mode=stage==='deployment'?'manual':job.modes[stage]||'automatic';
     if(row(change).review_step===stage){
      if(mode==='review'&&!['completed','skipped'].includes(saved))
       throw Error('Review the saved artifacts and mark this step completed before resuming.');

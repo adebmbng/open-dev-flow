@@ -58,6 +58,14 @@ Run the automated checks with:
 npm test
 ```
 
+## Deployment
+
+Add **Deployment** to a new or existing initiative and configure the service checkout. Open **Handoff and launch**, enter a request such as “Deploy to SIT” or “Check staging status”, and start a new session. Initiative automation pauses for this manual step.
+
+The agent discovers release conventions from repository instructions, workflow definitions, prior runs and available tools. It checks related application and configuration PRs, watches merge-triggered deployments and can create tags or dispatch workflows for the requested target. Status requests are read-only for remote systems. These boundaries are agent instructions. The agent uses your configured credentials and permissions.
+
+Monitoring runs in the agent session. Review the automatically captured **deployment** artifact for versions, evidence and blockers. If capture times out after two hours, use **Generate shared artifacts** in the running session. Start a fresh session in the same step for “Deploy to UAT” or another request. The latest deployment history is always included and the agent rechecks live state before promotion.
+
 ## Debug bible setup
 
 The optional debug bible is a team-owned Git repository with a `master` branch. Ask your team for its repository URL and ensure you have Git access and permission to push to `master`. From the open-dev-flow checkout, install the same portable skill for both Claude Code and Codex:

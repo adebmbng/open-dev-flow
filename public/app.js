@@ -482,6 +482,7 @@ async function openChange(id) {
     actionsToggle.setAttribute('aria-expanded', 'false');
     detachAgent();
     if ($('#automation-provider')) $('#automation-provider').value = '';
+    $('#deployment-request').value = '';
     reviewLinksEdited = false;
     $('#review-pr-urls').value = '';
   }
@@ -592,6 +593,7 @@ function render() {
   $('#skip-option').hidden = !s.optional;
   $('#skip-option').disabled = !s.optional;
   $('#automation-scope').hidden = s.id !== 'new-automation';
+  $('#deployment-scope').hidden = s.id !== 'deployment';
   $('#review-pr-scope').hidden = s.id !== 'implementation-review';
   if (s.id === 'implementation-review' && !reviewLinksEdited)
     $('#review-pr-urls').value = (change.suggestedReviewPrUrls || []).join('\n');
@@ -599,7 +601,7 @@ function render() {
   $('#selection').innerHTML = workflowArtifacts()
     .map((k) => {
       const a = change.artifacts.find((x) => x.kind === k);
-      return `<label><input type="checkbox" value="${k}" ${selected.includes(k) ? 'checked' : ''} ${!a ? 'disabled' : ''}> ${escapeHtml(k)} ${a ? `v${a.version}` : '(not saved)'}</label>`;
+      return `<label><input type="checkbox" value="${k}" ${selected.includes(k) || (stage === 'deployment' && k === stage) ? 'checked' : ''} ${!a || (stage === 'deployment' && k === stage) ? 'disabled' : ''}> ${escapeHtml(k)} ${a ? `v${a.version}` : '(not saved)'}</label>`;
     })
     .join('');
   $('#debug-note').hidden = s.id !== 'debug-issue';
@@ -1146,6 +1148,7 @@ $('#preview').onclick = safe(async () => {
       stage,
       selected,
       provider: $('#provider').value,
+      deploymentRequest: stage === 'deployment' ? $('#deployment-request').value : undefined,
       prUrls: reviewUrls(),
       targets:
         stage === 'new-automation' ? $$('#automation-scope input:checked').map((x) => x.value) : undefined,
@@ -1164,11 +1167,13 @@ $('#launch').onclick = safe(async () => {
       stage,
       selected,
       provider: $('#provider').value,
+      deploymentRequest: stage === 'deployment' ? $('#deployment-request').value : undefined,
       prUrls: reviewUrls(),
       targets:
         stage === 'new-automation' ? $$('#automation-scope input:checked').map((x) => x.value) : undefined,
     },
   });
+  $('#deployment-request').value = '';
   void window.trackStageStarted?.();
   await openChange(change.id);
   $('#handoff-settings').open = false;
