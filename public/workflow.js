@@ -112,9 +112,11 @@ function renderWorkflowStages() {
     (b) =>
       (b.onclick = () => {
         if (stage !== b.dataset.stage) {
-          detachAgent();
+          stage = b.dataset.stage;
+          const latest = runningStageSessions()[0];
+          if (latest) attach(latest.id);
+          else detachAgent();
         }
-        stage = b.dataset.stage;
         updateCapture();
         selected = currentStage().artifacts.slice();
         $('#manifest').hidden = true;

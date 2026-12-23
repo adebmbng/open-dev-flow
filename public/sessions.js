@@ -42,13 +42,16 @@ async function closeActiveSession(button) {
     await refreshAgentOverview();
   }
 }
+function runningStageSessions() {
+  return runningSessions()
+    .filter((s) => s.stage === stage)
+    .sort((a, b) => String(b.created).localeCompare(String(a.created)));
+}
 function renderActiveSessions() {
   const container = $('#active-session-list');
   if (!container || !change) return;
   const focused = document.activeElement?.dataset;
-  const sessions = runningSessions()
-    .filter((s) => s.stage === stage)
-    .sort((a, b) => String(b.created).localeCompare(String(a.created)));
+  const sessions = runningStageSessions();
   container.innerHTML = sessions.length
     ? sessions
         .map((s, i) => {

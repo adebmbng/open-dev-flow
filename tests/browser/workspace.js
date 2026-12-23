@@ -39,7 +39,7 @@ async function run() {
       assert.ok(response.ok, await response.clone().text());
       return response.json();
     }
-    const { id: other } = await api('', { title: 'Retry failed exports', workflow: ['debug-issue'] });
+    const { id: other } = await api('', { title: 'Retry failed exports', workflow: ['debug-issue', 'planning'] });
     await api('/' + other + '/stages/debug-issue', { status: 'blocked' }, 'PUT');
     const { id } = await api('', {
       title: 'Appointment reminders',
@@ -169,6 +169,13 @@ async function run() {
     await connected.waitFor();
     const screen = () =>
       page.waitForFunction(() => term.buffer.active.getLine(0)?.translateToString(true) === 'Fixture session');
+    await screen();
+    const original = await page.evaluate(() => ({ stage, attached }));
+    await page.click('[data-stage]:not([data-stage="' + original.stage + '"])');
+    assert.equal(await page.evaluate(() => attached), null);
+    await page.click('[data-stage="' + original.stage + '"]');
+    await connected.waitFor();
+    assert.equal(await page.evaluate(() => attached), original.attached);
     await screen();
     // Switching engines keeps the running session.
     for (const name of [engine === 'xterm' ? 'termen' : 'xterm', engine]) {
