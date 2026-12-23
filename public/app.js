@@ -872,12 +872,18 @@ async function init() {
   new ResizeObserver(() => resizeAgent()).observe($('#terminal'));
   new ResizeObserver(() => resizeShell()).observe($('#shell-terminal'));
   installMobileTerminals();
-  installTerminalClipboard(term, $('#terminal'), () => socket?.readyState === 1 && socket);
-  installTerminalClipboard(
+  const agentToolbar = installTerminalClipboard(
+    term,
+    $('#terminal'),
+    () => socket?.readyState === 1 && socket,
+  );
+  installTerminalSearch(term, $('#terminal'), agentToolbar);
+  const shellToolbar = installTerminalClipboard(
     shellTerm,
     $('#shell-terminal'),
     () => shellId && shellSocket?.readyState === 1 && shellSocket,
   );
+  installTerminalSearch(shellTerm, $('#shell-terminal'), shellToolbar);
   await loadChanges();
   if (overviewRows.length) {
     let lastId;

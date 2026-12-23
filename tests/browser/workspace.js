@@ -20,11 +20,13 @@ async function run() {
     browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL });
     const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, colorScheme: 'light' });
     page.setDefaultTimeout(6000);
-    const engine = process.env.TERMINAL_ENGINE || 'xterm';
-    await page.addInitScript((name) => {
-      if (!localStorage.getItem('open-dev-flow-terminal-engine'))
-        localStorage.setItem('open-dev-flow-terminal-engine', name);
-    }, engine);
+    // termen is the default, so it runs without a saved choice.
+    const engine = process.env.TERMINAL_ENGINE || 'termen';
+    if (engine !== 'termen')
+      await page.addInitScript((name) => {
+        if (!localStorage.getItem('open-dev-flow-terminal-engine'))
+          localStorage.setItem('open-dev-flow-terminal-engine', name);
+      }, engine);
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     const { token } = await (await fetch(base + '/api/bootstrap')).json();
@@ -174,6 +176,42 @@ async function run() {
       await connected.waitFor();
       await screen();
       assert.equal(await page.locator('#terminal .' + name).count(), 1);
+    }
+    const panel = page.locator('#agent-terminal-panel');
+    const search = panel.locator('.terminal-search');
+    if (engine === 'termen') {
+      const input = search.locator('input');
+      await page.click('#expand-terminal');
+      await page.locator('#terminal textarea').focus();
+      await page.keyboard.press('Control+Shift+F');
+      await page.keyboard.type('SESSION');
+      assert.equal(await search.locator('[role="status"]').innerText(), '1/1');
+      assert.equal(await page.evaluate(() => term.getSelection()), 'session');
+      await page.keyboard.type('x');
+      assert.equal(await search.locator('[role="status"]').innerText(), 'No matches');
+      // Escape closes the search only, and gives the keyboard back.
+      await page.keyboard.press('Escape');
+      assert.equal(await search.isVisible(), false);
+      assert.ok(await panel.evaluate((el) => el.classList.contains('expanded')));
+      assert.ok(await page.locator('#terminal textarea').evaluate((el) => el === document.activeElement));
+      await page.click('#expand-terminal');
+      await panel.getByRole('button', { name: 'Find', exact: true }).click();
+      assert.ok(await input.evaluate((el) => el === document.activeElement));
+      for (const width of [320, 1440]) {
+        await page.setViewportSize({ width, height: 960 });
+        assert.ok(
+          await search.evaluate((el) => {
+            const box = el.getBoundingClientRect(), mount = el.parentElement.getBoundingClientRect();
+            return box.left >= mount.left && box.right <= mount.right;
+          }),
+          'The search box must fit the terminal at ' + width,
+        );
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      await search.getByRole('button', { name: 'Close search (Escape)' }).click();
+    } else {
+      assert.equal(await search.count(), 0);
+      assert.equal(await panel.getByRole('button', { name: 'Find', exact: true }).count(), 0);
     }
     assert.equal(await page.locator('[data-session-attach]').count(), 1);
     assert.equal(await page.locator('#handoff-settings').evaluate((el) => el.open), false);

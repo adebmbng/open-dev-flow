@@ -35,6 +35,7 @@ test('custom steps page starts an interview, streams the agent, and refreshes sa
   w.Terminal = class { loadAddon() {} open() {} reset() {} onData() {} focus() {} write(d) { written.push(d); } };
   w.FitAddon = { FitAddon: class { fit() {} } };
   w.eval(fs.readFileSync(path.join(root, 'public/terminal-clipboard.js'), 'utf8'));
+  w.eval(fs.readFileSync(path.join(root, 'public/terminal-search.js'), 'utf8'));
   w.eval(fs.readFileSync(path.join(root, 'public/custom-steps.js'), 'utf8'));
   const $ = s => w.document.querySelector(s);
 

@@ -106,6 +106,7 @@ function installTerminalClipboard(terminal, mount, getConnection) {
     }
     pasteText(text, connection);
   };
+  return bar;
 }
 
 if (typeof module !== 'undefined') module.exports = { installTerminalClipboard };
