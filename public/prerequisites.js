@@ -20,7 +20,8 @@ const setupStatus=document.querySelector('#setup-status'),setupStart=document.qu
 const setupTerm=new Terminal({cursorBlink:true,fontFamily:'Menlo, monospace',fontSize:12,theme:{background:'#161b22',foreground:'#d1d9e0'}});
 const setupTerminal=document.querySelector('#setup-terminal');
 const setupFit=new FitAddon.FitAddon();setupTerm.loadAddon(setupFit);setupTerm.open(setupTerminal);setupFit.fit();
-installTerminalClipboard(setupTerm,setupTerminal,()=>setupId&&setupSocket?.readyState===WebSocket.OPEN&&setupSocket);
+const setupToolbar=installTerminalClipboard(setupTerm,setupTerminal,()=>setupId&&setupSocket?.readyState===WebSocket.OPEN&&setupSocket);
+installTerminalSearch(setupTerm,setupTerminal,setupToolbar);
 setupTerm.onData(data=>{if(setupSocket?.readyState===WebSocket.OPEN)setupSocket.send(JSON.stringify({type:'input',data}))});
 function resizeSetup(){setupFit.fit();if(setupSocket?.readyState===WebSocket.OPEN)setupSocket.send(JSON.stringify({type:'resize',cols:setupTerm.cols,rows:setupTerm.rows}))}
 window.addEventListener('resize',resizeSetup);

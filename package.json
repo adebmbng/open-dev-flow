@@ -7,13 +7,13 @@
     "start": "node server.js",
     "test": "node --test tests/*.test.js",
     "postinstall": "node scripts/fix-pty.js",
-    "test:browser": "node tests/browser/workspace.js && TERMINAL_ENGINE=termen node tests/browser/workspace.js"
+    "test:browser": "node tests/browser/workspace.js && TERMINAL_ENGINE=xterm node tests/browser/workspace.js"
   },
   "keywords": [],
   "author": "",
   "type": "commonjs",
   "dependencies": {
-    "@adebmbng/termen": "0.1.0-alpha.2",
+    "@adebmbng/termen": "0.1.0-alpha.3",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-serialize": "^0.14.0",
     "@xterm/headless": "^6.0.0",
