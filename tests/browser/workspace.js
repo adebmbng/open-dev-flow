@@ -20,6 +20,11 @@ async function run() {
     browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL });
     const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, colorScheme: 'light' });
     page.setDefaultTimeout(6000);
+    const engine = process.env.TERMINAL_ENGINE || 'xterm';
+    await page.addInitScript((name) => {
+      if (!localStorage.getItem('open-dev-flow-terminal-engine'))
+        localStorage.setItem('open-dev-flow-terminal-engine', name);
+    }, engine);
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     const { token } = await (await fetch(base + '/api/bootstrap')).json();
@@ -160,6 +165,16 @@ async function run() {
     await connected.waitFor();
     await page.reload();
     await connected.waitFor();
+    const screen = () =>
+      page.waitForFunction(() => term.buffer.active.getLine(0)?.translateToString(true) === 'Fixture session');
+    await screen();
+    // Switching engines keeps the running session.
+    for (const name of [engine === 'xterm' ? 'termen' : 'xterm', engine]) {
+      await Promise.all([page.waitForEvent('load'), page.selectOption('#terminal-engine', name)]);
+      await connected.waitFor();
+      await screen();
+      assert.equal(await page.locator('#terminal .' + name).count(), 1);
+    }
     assert.equal(await page.locator('[data-session-attach]').count(), 1);
     assert.equal(await page.locator('#handoff-settings').evaluate((el) => el.open), false);
     await page.click('[data-tab="artifacts"]');
@@ -181,7 +196,7 @@ async function run() {
       assert.ok(await page.isVisible('.theme-toggle'));
     }
     assert.deepEqual(errors, []);
-    console.log('Workspace browser checks passed');
+    console.log('Workspace browser checks passed with ' + engine);
   } finally {
     await browser?.close();
     server.closeAllConnections();
