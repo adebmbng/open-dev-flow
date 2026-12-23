@@ -187,6 +187,14 @@ test('deployment requires intent and carries verified history into promotion', a
  assert.equal(next.status,200);
  assert.equal(next.data.artifacts[0].content,deployment);
  assert.match(promptFor(next.data),/Deploy to UAT/);
+ for (const handoff of [manifest, next.data]) {
+  const prompt = promptFor(handoff);
+  assert.match(prompt,/initial request sets the target and does not authorize execution/);
+  assert.match(prompt,/Wait for an explicit affirmative reply to that specific proposal/);
+  assert.match(prompt,/Each confirmation covers one action only/);
+  assert.match(prompt,/Ask again before every retry/);
+  assert.match(prompt,/Keep status and watch requests read-only/);
+ }
  const {WebSocket}=require('ws');
  const ws=new WebSocket(base.replace('http','ws')+'/?id='+session.id+'&token='+token,{headers:{origin:base}});
  await new Promise((resolve,reject)=>{
